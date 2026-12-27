@@ -3,12 +3,13 @@
   Prepare self-contained payload directory (packaging/stage) for the Windows Tauri 2 installer.
 .DESCRIPTION
   Copies backend, studio-preview frontend, vendor inference sources, FFmpeg binaries,
-  and optionally portable Python CUDA runtimes (py-core + py-tts) while excluding
+  and optionally portable Python CUDA runtimes (py-core + py-tts + py-rvc) while excluding
   caches, tests, and multi-GB model weights (downloaded on demand via ModelScope/HF).
 #>
 param(
   [string]$PythonCoreDir = "",
   [string]$PythonTtsDir = "",
+  [string]$PythonRvcDir = "",
   [string]$SeedVcSourceDir = "",
   [string]$FfmpegBinDir = "",
   [switch]$SkipPythonRuntimes
@@ -93,6 +94,12 @@ if ($SkipPythonRuntimes) {
     Copy-CleanTree -Src $PythonTtsDir -Dst (Join-Path $StageDir "runtime\py-tts") -ExcludeDirs @("__pycache__", "tests", "test", "pip", "setuptools", "wheel")
   } else {
     Write-Warning "PythonTtsDir not provided. Pass -PythonTtsDir <portable-cosyvoice-python-dir> for offline CosyVoice3 support."
+  }
+  if ($PythonRvcDir -and (Test-Path $PythonRvcDir)) {
+    Write-Host "  - Copying py-rvc from $PythonRvcDir ..."
+    Copy-CleanTree -Src $PythonRvcDir -Dst (Join-Path $StageDir "runtime\py-rvc") -ExcludeDirs @("__pycache__", "tests", "test", "pip", "setuptools", "wheel")
+  } else {
+    Write-Warning "PythonRvcDir not provided. Pass -PythonRvcDir <portable-rvc-python-dir> for offline RVC support."
   }
 }
 
