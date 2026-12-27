@@ -10,7 +10,7 @@
     <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white" alt="Python" />
     <img src="https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=111827" alt="React" />
     <img src="https://img.shields.io/badge/FastAPI-local%20API-009688?logo=fastapi&logoColor=white" alt="FastAPI" />
-    <img src="https://img.shields.io/badge/license-private-6B7280" alt="License" />
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-learning%20%26%20research--commercial%20by%20permission-6B7280" alt="Learning and research use license" /></a>
   </p>
 </div>
 
@@ -124,6 +124,12 @@ runtime/                 用户项目与运行时数据，已加入 .gitignore
 
 本地接口已经支持项目管理、音频上传、分离、Seed-VC 试听与转换、CosyVoice3 TTS、最终混音和产物下载。RVC 参数已经预留在统一请求契约中，当前本地推理路径仍以 Seed-VC 为主。
 
+### 授权方式
+
+项目原创代码、文档和资源采用[学习与研究使用许可](LICENSE)。学习、教学、个人创作、学术研究和其他非商业用途可以使用、修改和分享。商业产品、收费服务、SaaS/API、商业工作流或其他以收入、商业优势或成本节约为目的的使用，需要先通过 `jokinmail@163.com` 取得书面授权。
+
+仓库中的第三方源码、依赖、模型、权重、数据集、音频、字体和图片继续遵循各自的上游许可证，不由本项目许可覆盖。
+
 ## English
 
 Song Voice Studio is a local-first audio workspace for song vocal processing, voice conversion, and voice-over production. It brings vocal separation, reference-voice conversion, previews, mixing, TTS dubbing, and job tracking into one project workflow. The UI is built with React, the local API uses FastAPI, and model inference runs through isolated engines and workers.
@@ -179,4 +185,6 @@ The local API currently covers project management, audio upload, separation, See
 
 ## License
 
-This repository is currently intended for private project use. Review upstream licenses for bundled third-party source and model dependencies before redistribution.
+The original code, documentation, and resources in this repository are available under the [Learning and Research Use License](LICENSE). Learning, teaching, personal creation, academic research, and other non-commercial use are permitted. Commercial products, paid services, SaaS or APIs, commercial workflows, and other use intended to obtain revenue, commercial advantage, or cost savings require prior written authorization from `jokinmail@163.com`.
+
+Third-party source code, dependencies, models, weights, datasets, audio, fonts, and images retain their original licenses and are not covered by the project license.

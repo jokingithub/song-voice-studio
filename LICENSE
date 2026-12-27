@@ -1,0 +1,88 @@
+Song Voice Studio 学习与研究使用许可
+Learning and Research Use License
+版本 1.0 / Version 1.0
+
+项目联系人 / Project contact
+jokinmail@163.com
+
+一、适用范围
+
+本许可仅适用于本仓库中由 Song Voice Studio 项目维护者创作，且没有其他版权或许可证声明的源代码、文档和资源，以下统称“项目内容”。
+
+本许可不替代或覆盖仓库中第三方源码、依赖、模型、模型权重、数据集、音频、字体、图片或其他外部内容所适用的许可证。第三方内容继续遵循其原有许可证和权利人的要求。
+
+二、学习与研究使用授权
+
+在遵守本许可的前提下，项目联系人授予你一项非独占、全球范围、免版税的许可，你可以：
+
+1. 查看、复制和运行项目内容；
+2. 为学习、教学、个人创作、学术研究或其他非商业目的修改项目内容；
+3. 在非商业范围内分享项目内容或基于项目内容制作的修改版本。
+
+分享项目内容或修改版本时，必须保留本许可、项目联系人和原有版权声明，并清楚标注你作出的修改。你不得暗示项目联系人或 Song Voice Studio 对你的产品、服务或内容作出官方背书。
+
+三、商业使用需要书面授权
+
+未经项目联系人事先书面授权，不得将项目内容用于商业使用。商业使用包括直接或间接用于获得收入、商业优势或成本节约的用途，包括但不限于：
+
+1. 销售项目内容、修改版本或基于项目内容的产品；
+2. 提供收费软件、SaaS、API、云服务、技术支持或代处理服务；
+3. 将项目内容集成到商业产品、商业工作流或组织的生产环境；
+4. 通过项目内容运营广告、订阅、付费内容或其他变现活动。
+
+商业授权申请请联系 jokinmail@163.com。具体授权范围、期限、地域和费用以双方另行签署的书面协议为准。
+
+四、商标和名称
+
+本许可不授予 Song Voice Studio、声音研究中心或相关标识的商标权、品牌使用权或其他名称权。
+
+五、免责声明
+
+项目内容按“现状”提供，不附带任何明示或默示保证。项目联系人不对项目内容的适用性、准确性、连续可用性、非侵权性或特定用途适用性作出承诺。在适用法律允许的范围内，因使用项目内容产生的任何直接、间接、附带或后果性损失，项目联系人不承担责任。
+
+六、许可终止
+
+如果你违反本许可，授予你的许可将自动终止。终止后必须停止使用和分发项目内容，但在终止前已经合法获得且不再发生新的违反行为的非商业副本，可以继续保留。
+
+---
+
+## English
+
+### 1. Scope
+
+This license applies only to source code, documentation, and resources created by the Song Voice Studio project maintainers and included in this repository without another copyright or license notice. They are referred to as the “Project Materials.”
+
+This license does not replace or override the licenses for third-party source code, dependencies, models, model weights, datasets, audio, fonts, images, or other external materials in this repository. Those materials remain subject to their original licenses and the requirements of their respective rights holders.
+
+### 2. Learning and research permission
+
+Subject to this license, the project contact grants you a non-exclusive, worldwide, royalty-free permission to:
+
+1. inspect, copy, and run the Project Materials;
+2. modify the Project Materials for learning, teaching, personal creation, academic research, or other non-commercial purposes; and
+3. share the Project Materials or modified versions for non-commercial purposes.
+
+When sharing the Project Materials or a modified version, you must keep this license, the project contact, and existing copyright notices, and clearly identify your changes. You may not imply official endorsement by the project contact or Song Voice Studio.
+
+### 3. Commercial use requires written authorization
+
+You may not use the Project Materials for commercial purposes without prior written authorization from the project contact. Commercial purposes include any use directly or indirectly intended to obtain revenue, commercial advantage, or cost savings, including:
+
+1. selling the Project Materials, modified versions, or products based on them;
+2. providing paid software, SaaS, APIs, cloud services, technical support, or processing services;
+3. integrating the Project Materials into a commercial product, commercial workflow, or an organization's production environment; or
+4. operating advertising, subscription, paid-content, or other monetization activities with the Project Materials.
+
+For commercial authorization, contact jokinmail@163.com. The permitted scope, term, territory, and fees are governed by a separate written agreement.
+
+### 4. Trademarks and names
+
+This license does not grant trademark rights, brand rights, or other rights to use the names Song Voice Studio, 声音研究中心, or related marks.
+
+### 5. Disclaimer
+
+The Project Materials are provided “as is” without warranties of any kind, express or implied. The project contact makes no promise that the Project Materials are suitable, accurate, continuously available, non-infringing, or fit for a particular purpose. To the extent permitted by law, the project contact is not liable for any direct, indirect, incidental, or consequential loss arising from use of the Project Materials.
+
+### 6. Termination
+
+Your permission under this license terminates automatically if you breach its terms. After termination, you must stop using and distributing the Project Materials. Non-commercial copies lawfully obtained before termination may be retained while no further breach occurs.
