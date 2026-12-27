@@ -7,6 +7,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from .model_download_utils import download_with_fallback
 from .settings import RUNTIME_ROOT, SEED_VC_MODEL_ROOT, SEED_VC_PYTHON, SEED_VC_SOURCE
 
 
@@ -49,6 +50,7 @@ class SeedVcEngine:
     MODEL_DOWNLOADS = {
         "seedvc-realtime": {
             "source": "modelscope",
+            "fallback_source": "huggingface",
             "size_bytes": 1_521_786_273,
             "steps": (
                 {
@@ -75,9 +77,32 @@ class SeedVcEngine:
                     "allow_patterns": ("config.json", "configuration.json", "preprocessor_config.json", "pytorch_model.bin"),
                 },
             ),
+            "fallback_steps": (
+                {
+                    "repo_id": "Plachta/Seed-VC",
+                    "local_dir": "checkpoints/modelscope-seedvc/Seed-VC",
+                    "allow_patterns": ("DiT_uvit_tat_xlsr_ema.pth", "config_dit_mel_seed_uvit_xlsr_tiny.yml"),
+                },
+                {
+                    "repo_id": "funasr/campplus",
+                    "local_dir": "dependencies/seedvc/campplus",
+                    "allow_patterns": ("campplus_cn_common.bin",),
+                },
+                {
+                    "repo_id": "FunAudioLLM/CosyVoice-300M",
+                    "local_dir": "dependencies/cosyvoice-300m",
+                    "allow_patterns": ("hift.pt",),
+                },
+                {
+                    "repo_id": "facebook/wav2vec2-xls-r-300m",
+                    "local_dir": "speech_tokenizers/wav2vec2-xls-r-300m",
+                    "allow_patterns": ("config.json", "preprocessor_config.json", "pytorch_model.bin"),
+                },
+            ),
         },
         "seedvc-small-wavenet": {
             "source": "modelscope",
+            "fallback_source": "huggingface",
             "size_bytes": 1_884_762_319,
             "steps": (
                 {
@@ -104,9 +129,35 @@ class SeedVcEngine:
                     "allow_patterns": ("whisper-small/config.json", "whisper-small/preprocessor_config.json", "whisper-small/model.safetensors"),
                 },
             ),
+            "fallback_steps": (
+                {
+                    "repo_id": "Plachta/Seed-VC",
+                    "local_dir": "checkpoints/modelscope-seedvc/Seed-VC",
+                    "allow_patterns": (
+                        "DiT_seed_v2_uvit_whisper_small_wavenet_bigvgan_pruned.pth",
+                        "config_dit_mel_seed_uvit_whisper_small_wavenet.yml",
+                    ),
+                },
+                {
+                    "repo_id": "funasr/campplus",
+                    "local_dir": "dependencies/seedvc/campplus",
+                    "allow_patterns": ("campplus_cn_common.bin",),
+                },
+                {
+                    "repo_id": "nvidia/bigvgan_v2_22khz_80band_256x",
+                    "local_dir": "dependencies/bigvgan",
+                    "allow_patterns": ("bigvgan_generator.pt", "config.json"),
+                },
+                {
+                    "repo_id": "openai/whisper-small",
+                    "local_dir": "speech_tokenizers/whisper-small",
+                    "allow_patterns": ("config.json", "preprocessor_config.json", "model.safetensors"),
+                },
+            ),
         },
         "seedvc-base-f0": {
             "source": "modelscope",
+            "fallback_source": "huggingface",
             "size_bytes": 2_486_312_319,
             "steps": (
                 {
@@ -136,6 +187,36 @@ class SeedVcEngine:
                     "repo_id": "AI-ModelScope/SeedVC",
                     "local_dir": "speech_tokenizers",
                     "allow_patterns": ("whisper-small/config.json", "whisper-small/preprocessor_config.json", "whisper-small/model.safetensors"),
+                },
+            ),
+            "fallback_steps": (
+                {
+                    "repo_id": "Plachta/Seed-VC",
+                    "local_dir": "checkpoints/modelscope-seedvc/Seed-VC",
+                    "allow_patterns": (
+                        "DiT_seed_v2_uvit_whisper_base_f0_44k_bigvgan_pruned_ft_ema.pth",
+                        "config_dit_mel_seed_uvit_whisper_base_f0_44k.yml",
+                    ),
+                },
+                {
+                    "repo_id": "funasr/campplus",
+                    "local_dir": "dependencies/seedvc/campplus",
+                    "allow_patterns": ("campplus_cn_common.bin",),
+                },
+                {
+                    "repo_id": "nvidia/bigvgan_v2_44khz_128band_512x",
+                    "local_dir": "dependencies/bigvgan_44k",
+                    "allow_patterns": ("bigvgan_generator.pt", "config.json"),
+                },
+                {
+                    "repo_id": "lj1995/VoiceConversionWebUI",
+                    "local_dir": "dependencies/seedvc/rmvpe",
+                    "allow_patterns": ("rmvpe.pt",),
+                },
+                {
+                    "repo_id": "openai/whisper-small",
+                    "local_dir": "speech_tokenizers/whisper-small",
+                    "allow_patterns": ("config.json", "preprocessor_config.json", "model.safetensors"),
                 },
             ),
         },
@@ -238,6 +319,14 @@ class SeedVcEngine:
                 }
             item["downloadable"] = bool(download)
             item["download_source"] = download["source"] if download else None
+            item["download_sources"] = (
+                [download["source"], download["fallback_source"]]
+                if download and download.get("fallback_source")
+                else [download["source"]]
+                if download
+                else []
+            )
+            item["download_fallback_source"] = download.get("fallback_source") if download else None
             item["download_size_bytes"] = download["size_bytes"] if download else None
             items.append(item)
         return items
@@ -246,23 +335,14 @@ class SeedVcEngine:
         download = self.MODEL_DOWNLOADS.get(model_id)
         if not download:
             raise FileNotFoundError(f"Seed-VC model has no configured download source: {model_id}")
-        try:
-            from modelscope import snapshot_download
-        except ImportError as exc:
-            raise RuntimeError("ModelScope SDK is not installed in the backend environment") from exc
-
-        steps = download["steps"]
-        total_steps = len(steps)
-        for index, step in enumerate(steps):
-            if progress_callback:
-                progress_callback(round(index / total_steps * 100, 1))
-            snapshot_download(
-                step["repo_id"],
-                local_dir=str((self.model_root / step["local_dir"]).resolve()),
-                allow_patterns=list(step["allow_patterns"]),
-            )
-            if progress_callback:
-                progress_callback(round((index + 1) / total_steps * 100, 1))
+        download_with_fallback(
+            model_root=self.model_root,
+            primary_source=download["source"],
+            primary_steps=download["steps"],
+            fallback_source=download.get("fallback_source"),
+            fallback_steps=download.get("fallback_steps", ()),
+            progress_callback=progress_callback,
+        )
 
         item = next((model for model in self.catalog_models() if model["id"] == model_id), None)
         if not item or item.get("status") != "ready":

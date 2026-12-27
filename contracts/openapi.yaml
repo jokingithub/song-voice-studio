@@ -439,7 +439,7 @@ paths:
     post:
       tags: [Projects, Jobs]
       operationId: startVoiceConversion
-      summary: Start Seed-VC conversion
+      summary: Start Seed-VC or RVC conversion
       parameters:
         - in: path
           name: project_id
@@ -451,21 +451,23 @@ paths:
           application/json:
             schema:
               type: object
-              required: [engine, vocal_artifact_id, reference_artifact_id]
+              required: [engine, vocal_artifact_id]
               properties:
-                engine: { type: string, enum: [seedvc], default: seedvc }
+                engine: { type: string, enum: [seedvc, rvc], default: seedvc }
                 vocal_artifact_id: { type: string }
                 voice_model_id:
                   type: [string, 'null']
-                  description: Seed-VC model ID. Supported values are seedvc-small-wavenet and seedvc-base-f0.
+                  description: Seed-VC model ID or the scanned RVC .pth model ID.
                 index_model_id: { type: [string, 'null'] }
                 reference_artifact_id:
-                  type: string
-                  description: Artifact ID returned by the reference upload endpoint.
-                f0_method: { type: [string, 'null'] }
+                  type: [string, 'null']
+                  description: Required by Seed-VC. RVC uses the .pth model and does not require a reference artifact.
+                f0_method:
+                  type: [string, 'null']
+                  description: RVC pitch extractor. The local runner supports rmvpe, crepe, harvest and pm.
                 pitch_shift: { type: integer, minimum: -24, maximum: 24, default: 0 }
-                index_rate: { type: number, minimum: 0, maximum: 1 }
-                protect: { type: number, minimum: 0, maximum: 1 }
+                index_rate: { type: number, minimum: 0, maximum: 1, default: 0.75 }
+                protect: { type: number, minimum: 0, maximum: 1, default: 0.33 }
                 diffusion_steps: { type: integer, minimum: 1, maximum: 200, default: 30 }
                 length_adjust: { type: number, minimum: 0.5, maximum: 2.0, default: 1.0 }
                 inference_cfg_rate: { type: number, minimum: 0, maximum: 2.0, default: 0.7 }
@@ -483,7 +485,7 @@ paths:
     post:
       tags: [Projects, Jobs]
       operationId: startVoiceConversionPreview
-      summary: Start a Seed-VC preview for a selected segment
+      summary: Start a Seed-VC or RVC preview for a selected segment
       parameters:
         - in: path
           name: project_id
@@ -495,14 +497,20 @@ paths:
           application/json:
             schema:
               type: object
-              required: [engine, vocal_artifact_id, reference_artifact_id, segment_start_ms, segment_end_ms]
+              required: [engine, vocal_artifact_id, segment_start_ms, segment_end_ms]
               properties:
-                engine: { type: string, enum: [seedvc], default: seedvc }
+                engine: { type: string, enum: [seedvc, rvc], default: seedvc }
                 vocal_artifact_id: { type: string }
-                reference_artifact_id: { type: string }
+                reference_artifact_id:
+                  type: [string, 'null']
+                  description: Required by Seed-VC. RVC does not require a reference artifact.
                 voice_model_id:
                   type: [string, 'null']
-                  description: Seed-VC model ID. Supported values are seedvc-small-wavenet and seedvc-base-f0.
+                  description: Seed-VC model ID or the scanned RVC .pth model ID.
+                index_model_id: { type: [string, 'null'] }
+                f0_method: { type: [string, 'null'] }
+                index_rate: { type: number, minimum: 0, maximum: 1, default: 0.75 }
+                protect: { type: number, minimum: 0, maximum: 1, default: 0.33 }
                 diffusion_steps: { type: integer, minimum: 1, maximum: 200, default: 30 }
                 length_adjust: { type: number, minimum: 0.5, maximum: 2.0, default: 1.0 }
                 inference_cfg_rate: { type: number, minimum: 0, maximum: 2.0, default: 0.7 }

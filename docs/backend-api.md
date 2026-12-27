@@ -27,7 +27,7 @@ GET /api/v1/models?engine=seedvc&status=ready
 
 返回可用的 UVR5、RVC 和 Seed-VC 模型。
 
-模型管理页使用下面的目录接口查看本机已安装、未安装和可下载的模型。当前 Seed-VC 下载源使用魔搭 ModelScope。
+模型管理页使用下面的目录接口查看本机已安装、未安装和可下载的模型。BS-RoFormer 和 UVR-MDX-NET-Inst HQ 5 使用 Hugging Face 精确文件。Seed-VC 和 CosyVoice3 首选魔搭 ModelScope，下载失败时自动回退到 Hugging Face。
 
 ~~~http
 GET /api/v1/models/catalog
@@ -114,14 +114,12 @@ POST /api/v1/projects/{project_id}/reference
 Content-Type: multipart/form-data
 ~~~
 
-接口返回的 artifact id 作为 Seed-VC 请求中的 reference_artifact_id。当前桌面后端执行 Seed-VC，支持 seedvc-small-wavenet 和 seedvc-base-f0 两个 voice_model_id。
+接口返回的 artifact id 作为 Seed-VC 请求中的 reference_artifact_id。Seed-VC 支持 seedvc-small-wavenet 和 seedvc-base-f0 两个 voice_model_id。RVC 使用模型目录中的 .pth 音色模型，不需要 reference_artifact_id。
 
 ~~~http
 POST /api/v1/projects/{project_id}/conversion
 Content-Type: application/json
 ~~~
-
-RVC 请求字段保留在统一契约中，当前本地路由只执行 Seed-VC，发送 RVC 请求会返回 400。
 
 RVC 请求示例：
 
@@ -129,14 +127,16 @@ RVC 请求示例：
 {
   "engine": "rvc",
   "vocal_artifact_id": "artifact_vocals",
-  "voice_model_id": "rvc_voice_001",
-  "index_model_id": "rvc_index_001",
+  "voice_model_id": "my_voice",
+  "index_model_id": "my_voice",
   "f0_method": "rmvpe",
   "pitch_shift": 0,
   "index_rate": 0.75,
   "protect": 0.33
 }
 ~~~
+
+RVC 模型放在 models/downloads/rvc/ 下，主模型使用 .pth 文件，可选索引使用同目录下的 .index 文件。RVC 基础推理资源包含 hubert_base.pt 和 rmvpe.pt，可以从模型管理接口下载到 rvc/base_model/。RVC 运行器使用独立 Python 环境，环境变量 SONG_VOICE_RVC_PYTHON 可以指定该环境中的 Python 可执行文件。
 
 Seed-VC 请求示例：
 

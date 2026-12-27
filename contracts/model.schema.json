@@ -23,6 +23,8 @@
     "realtime_mode": { "type": ["string", "null"] },
     "downloadable": { "type": "boolean" },
     "download_source": { "type": ["string", "null"] },
+    "download_sources": { "type": "array", "items": { "type": "string" } },
+    "download_fallback_source": { "type": ["string", "null"] },
     "download_size_bytes": { "type": ["integer", "null"], "minimum": 0 },
     "download_job_id": { "type": ["string", "null"] },
     "download_progress": { "type": "number", "minimum": 0, "maximum": 100 },

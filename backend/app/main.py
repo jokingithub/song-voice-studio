@@ -2,18 +2,27 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import shutil
 import subprocess
 import threading
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
 from .audio_separator_engine import AudioSeparatorEngine
 from .audio_mixer import MIX_PRESETS, AudioMixer
-from .conversion_service import run_conversion_job, run_conversion_preview_job
+from .conversion_service import (
+    run_conversion_job,
+    run_conversion_preview_job,
+    run_rvc_conversion_job,
+    run_rvc_conversion_preview_job,
+)
 from .db import Database
 from .mixing_service import run_mixing_job
 from .model_download_service import ModelDownloadManager
@@ -31,6 +40,7 @@ from .schemas import (
     TtsRequest,
 )
 from .realtime_service import RealtimeSeedVcProcess, RealtimeWorkerError
+from .rvc_engine import RvcEngine, RvcUnavailable
 from .seed_vc_engine import SeedVcEngine, SeedVcModelNotFound
 from .separation_service import run_separation_job
 from .tts_engine import CosyVoiceEngine
@@ -40,11 +50,21 @@ from .settings import (
     COSYVOICE_PYTHON,
     COSYVOICE_SOURCE,
     DATABASE_PATH,
+    DESKTOP_PACKAGED,
+    LOG_DIR,
+    MODEL_ROOT,
+    RVC_BASE_MODEL_ROOT,
+    RVC_MODEL_ROOT,
+    RVC_PYTHON,
     RUNTIME_ROOT,
     SEED_VC_MODEL_ROOT,
     SEED_VC_PYTHON,
     SEED_VC_SOURCE,
+    USER_CONFIG_PATH,
     UVR5_MODEL_DIR,
+    find_ffmpeg_path,
+    get_disk_info,
+    save_user_config,
 )
 from .storage import Storage
 
@@ -59,12 +79,19 @@ seed_vc_engine = SeedVcEngine(
     source_dir=SEED_VC_SOURCE,
     python_executable=SEED_VC_PYTHON,
 )
+rvc_engine = RvcEngine(
+    model_root=RVC_MODEL_ROOT,
+    base_model_root=RVC_BASE_MODEL_ROOT,
+    python_executable=RVC_PYTHON,
+)
 tts_engine = CosyVoiceEngine(
     model_root=COSYVOICE_MODEL_ROOT,
     source_dir=COSYVOICE_SOURCE,
     python_executable=COSYVOICE_PYTHON,
 )
-model_download_manager = ModelDownloadManager(seed_vc_engine)
+model_download_manager = ModelDownloadManager(
+    {"seedvc": seed_vc_engine, "rvc": rvc_engine, "cosyvoice": tts_engine, "uvr5": separation_engine}
+)
 realtime_session_lock = asyncio.Lock()
 _seed_vc_device_cache: bool | None = None
 _seed_vc_device_lock = threading.Lock()
@@ -175,6 +202,15 @@ def _seed_vc_device_available() -> bool:
         return _seed_vc_device_cache
 
 
+@app.get("/api/v1/health")
+def get_health() -> dict:
+    return {
+        "status": "ok",
+        "version": "0.1.0",
+        "desktop_packaged": DESKTOP_PACKAGED,
+    }
+
+
 @app.get("/api/v1/system")
 def get_system_runtime() -> dict:
     gpu = _query_gpu_telemetry()
@@ -187,18 +223,26 @@ def get_system_runtime() -> dict:
 
     realtime = seed_vc_engine.realtime_capabilities(gpu_available=_seed_vc_device_available())
     tts = tts_engine.capabilities(gpu_available=bool(gpu["available"]))
+    rvc = rvc_engine.capabilities(gpu_available=bool(gpu["available"]))
+    ffmpeg_path = find_ffmpeg_path()
+    vram_total = gpu.get("vram_total_mb") or 0
     return {
         "mode": "desktop",
         "runtime_mode": "desktop",
         "storage": "local_filesystem",
         "queue": "local",
         "gpu": gpu,
-        "engines": {"uvr5": "audio-separator", "seedvc": "Seed-VC", "cosyvoice": "CosyVoice3"},
+        "engines": {
+            "uvr5": "audio-separator",
+            "seedvc": "Seed-VC",
+            "rvc": "RVC",
+            "cosyvoice": "CosyVoice3",
+        },
         "capabilities": {
             "uvr5_separation": True,
             "seedvc_conversion": True,
             "seedvc_preview": True,
-            "rvc_conversion": False,
+            "rvc_conversion": rvc["available"],
             "audio_mixing": True,
             "realtime_mic": realtime["available"],
             "seedvc_realtime": realtime["available"],
@@ -209,7 +253,105 @@ def get_system_runtime() -> dict:
             "mix_preview": True,
         },
         "storage_root": str(RUNTIME_ROOT),
+        "model_root": str(MODEL_ROOT),
+        "log_dir": str(LOG_DIR),
         "disk_free_gb": disk_free_gb,
+        "diagnostics": {
+            "cuda_ready": bool(gpu.get("available")),
+            "gpu_vram_ok": bool(gpu.get("available")) and vram_total >= 5500,
+            "ffmpeg_available": bool(ffmpeg_path),
+            "ffmpeg_path": ffmpeg_path,
+            "desktop_packaged": DESKTOP_PACKAGED,
+            "rvc": rvc,
+        },
+    }
+
+
+class StoragePathsUpdate(BaseModel):
+    runtime_root: str | None = None
+    model_root: str | None = None
+
+
+def _validate_writable_dir(raw: str, label: str) -> Path:
+    text = raw.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail=f"{label}不能为空")
+    target = Path(text).expanduser().resolve()
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+        probe = target / ".svs_write_probe"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink(missing_ok=True)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"{label}不可写：{exc}") from exc
+    return target
+
+
+@app.get("/api/v1/settings/paths")
+def get_storage_paths() -> dict:
+    return {
+        "runtime_root": str(RUNTIME_ROOT),
+        "model_root": str(MODEL_ROOT),
+        "log_dir": str(LOG_DIR),
+        "config_path": str(USER_CONFIG_PATH),
+        "desktop_packaged": DESKTOP_PACKAGED,
+        "disk": {
+            "runtime": get_disk_info(RUNTIME_ROOT),
+            "models": get_disk_info(MODEL_ROOT),
+        },
+        "requires_restart": False,
+    }
+
+
+@app.put("/api/v1/settings/paths")
+def update_storage_paths(payload: StoragePathsUpdate) -> dict:
+    patch: dict[str, str] = {}
+    next_runtime = RUNTIME_ROOT
+    next_model = MODEL_ROOT
+    if payload.runtime_root is not None:
+        next_runtime = _validate_writable_dir(payload.runtime_root, "工程与缓存目录")
+        patch["runtime_root"] = str(next_runtime)
+    if payload.model_root is not None:
+        next_model = _validate_writable_dir(payload.model_root, "模型存储目录")
+        patch["model_root"] = str(next_model)
+    if patch:
+        save_user_config(patch)
+    return {
+        "runtime_root": str(next_runtime),
+        "model_root": str(next_model),
+        "log_dir": str(LOG_DIR),
+        "config_path": str(USER_CONFIG_PATH),
+        "desktop_packaged": DESKTOP_PACKAGED,
+        "disk": {
+            "runtime": get_disk_info(next_runtime),
+            "models": get_disk_info(next_model),
+        },
+        "requires_restart": bool(patch),
+    }
+
+
+@app.post("/api/v1/settings/cleanup-previews")
+def cleanup_preview_cache() -> dict:
+    projects_dir = RUNTIME_ROOT / "projects"
+    deleted_files = 0
+    freed_bytes = 0
+    if projects_dir.is_dir():
+        for preview_dir in projects_dir.glob("*/preview"):
+            if not preview_dir.is_dir():
+                continue
+            for item in preview_dir.iterdir():
+                if item.is_file():
+                    try:
+                        size = item.stat().st_size
+                        item.unlink()
+                        deleted_files += 1
+                        freed_bytes += size
+                    except OSError:
+                        pass
+    return {
+        "deleted_files": deleted_files,
+        "freed_bytes": freed_bytes,
+        "freed_mb": round(freed_bytes / (1024 * 1024), 2),
     }
 
 
@@ -353,10 +495,17 @@ def list_models(engine: str | None = None, status: str | None = None) -> dict:
         items = separation_engine.list_models()
     elif engine == "seedvc":
         items = seed_vc_engine.list_models()
+    elif engine == "rvc":
+        items = rvc_engine.list_models()
     elif engine in {"cosyvoice", "tts"}:
         items = tts_engine.list_models()
     elif engine in (None, ""):
-        items = separation_engine.list_models() + seed_vc_engine.list_models() + tts_engine.list_models()
+        items = (
+            separation_engine.list_models()
+            + seed_vc_engine.list_models()
+            + rvc_engine.list_models()
+            + tts_engine.list_models()
+        )
     else:
         items = []
     if status:
@@ -367,7 +516,12 @@ def list_models(engine: str | None = None, status: str | None = None) -> dict:
 @app.get("/api/v1/models/catalog")
 def list_model_catalog(engine: str | None = None, status: str | None = None) -> dict:
     """Return installed and downloadable model definitions for the model manager."""
-    items = separation_engine.list_models() + seed_vc_engine.catalog_models() + tts_engine.list_models()
+    items = (
+        separation_engine.catalog_models()
+        + seed_vc_engine.catalog_models()
+        + rvc_engine.catalog_models()
+        + tts_engine.catalog_models()
+    )
     jobs = model_download_manager.list()
     latest_jobs: dict[str, dict] = {}
     for job in jobs:
@@ -394,7 +548,12 @@ def list_model_catalog(engine: str | None = None, status: str | None = None) -> 
 
 @app.post("/api/v1/models/{model_id}/download", status_code=202)
 def start_model_download(model_id: str) -> dict:
-    catalog_items = separation_engine.list_models() + seed_vc_engine.catalog_models() + tts_engine.list_models()
+    catalog_items = (
+        separation_engine.catalog_models()
+        + seed_vc_engine.catalog_models()
+        + rvc_engine.catalog_models()
+        + tts_engine.catalog_models()
+    )
     catalog_item = next((item for item in catalog_items if item["id"] == model_id), None)
     if not catalog_item:
         raise HTTPException(status_code=404, detail="模型不存在")
@@ -411,7 +570,7 @@ def start_model_download(model_id: str) -> dict:
             "started_at": None,
             "finished_at": None,
         }
-    return model_download_manager.start(model_id)
+    return model_download_manager.start(model_id, catalog_item["engine"])
 
 
 @app.get("/api/v1/models/downloads/{job_id}")
@@ -546,6 +705,30 @@ def start_conversion(
     background_tasks: BackgroundTasks,
 ) -> dict:
     ensure_project(project_id)
+    if payload.engine == "rvc":
+        vocal_artifact = database.get_project_artifact(project_id, payload.vocal_artifact_id)
+        if not vocal_artifact or vocal_artifact["kind"] not in {"vocals", "converted_vocal", "tts"}:
+            raise HTTPException(status_code=400, detail="vocal_artifact_id 必须指向当前项目的人声或 TTS 产物")
+        try:
+            rvc_engine.validate_request(
+                payload.voice_model_id,
+                payload.index_model_id,
+                payload.f0_method,
+            )
+        except (FileNotFoundError, RvcUnavailable) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        job = database.create_job(project_id, "voice_conversion", "rvc")
+        background_tasks.add_task(
+            run_rvc_conversion_job,
+            database,
+            storage,
+            rvc_engine,
+            project_id,
+            job["id"],
+            payload.model_dump(),
+        )
+        return job
     if payload.engine != "seedvc":
         raise HTTPException(status_code=400, detail="当前后端只支持 Seed-VC 转换")
 
@@ -582,6 +765,30 @@ def start_conversion_preview(
     background_tasks: BackgroundTasks,
 ) -> dict:
     ensure_project(project_id)
+    if payload.engine == "rvc":
+        vocal_artifact = database.get_project_artifact(project_id, payload.vocal_artifact_id)
+        if not vocal_artifact or vocal_artifact["kind"] not in {"vocals", "converted_vocal", "tts"}:
+            raise HTTPException(status_code=400, detail="vocal_artifact_id 必须指向当前项目的人声产物")
+        try:
+            rvc_engine.validate_request(
+                payload.voice_model_id,
+                payload.index_model_id,
+                payload.f0_method,
+            )
+        except (FileNotFoundError, RvcUnavailable) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        job = database.create_job(project_id, "voice_conversion", "rvc-preview")
+        background_tasks.add_task(
+            run_rvc_conversion_preview_job,
+            database,
+            storage,
+            rvc_engine,
+            project_id,
+            job["id"],
+            payload.model_dump(),
+        )
+        return job
     if payload.engine != "seedvc":
         raise HTTPException(status_code=400, detail="当前后端只支持 Seed-VC 试听")
     if payload.segment_end_ms <= payload.segment_start_ms:
@@ -738,6 +945,30 @@ def ensure_project(project_id: str) -> dict:
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     return project
+
+
+# Optional same-origin SPA static UI mount for packaged desktop mode (Tauri 2 sidecar)
+_static_dir_env = os.getenv("SONG_VOICE_STATIC_DIR", "").strip()
+if _static_dir_env:
+    _static_dir = Path(_static_dir_env).expanduser().resolve()
+    _static_index = _static_dir / "index.html"
+    if _static_index.is_file():
+        _assets_dir = _static_dir / "assets"
+        if _assets_dir.is_dir():
+            app.mount("/assets", StaticFiles(directory=str(_assets_dir)), name="studio-assets")
+
+        @app.get("/{full_path:path}", include_in_schema=False)
+        def serve_spa_frontend(full_path: str) -> FileResponse:
+            if full_path.startswith("api/"):
+                raise HTTPException(status_code=404, detail="Not Found")
+            candidate = (_static_dir / full_path).resolve()
+            try:
+                candidate.relative_to(_static_dir)
+                if full_path and candidate.is_file():
+                    return FileResponse(candidate)
+            except ValueError:
+                pass
+            return FileResponse(_static_index)
 
 
 if __name__ == "__main__":

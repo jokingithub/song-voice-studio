@@ -1,0 +1,4 @@
+# Install this file in a dedicated Python 3.10/3.11 environment.
+# Keep it separate from backend/requirements.txt because RVC pins numpy and
+# fairseq versions that can conflict with Seed-VC and FastAPI dependencies.
+rvc-python==0.1.5

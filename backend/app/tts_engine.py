@@ -9,6 +9,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from .model_download_utils import download_with_fallback
 from .settings import COSYVOICE_MODEL_ROOT, COSYVOICE_PYTHON, COSYVOICE_SOURCE, DEFAULT_COSYVOICE_MODEL, RUNTIME_ROOT
 
 
@@ -41,6 +42,51 @@ class CosyVoiceEngine:
                 "llm.pt",
                 "speech_tokenizer_v3.onnx",
                 "CosyVoice-BlankEN/model.safetensors",
+            ),
+        },
+    }
+    MODEL_DOWNLOADS = {
+        DEFAULT_COSYVOICE_MODEL: {
+            "source": "modelscope",
+            "fallback_source": "huggingface",
+            "repo_id": "FunAudioLLM/Fun-CosyVoice3-0.5B-2512",
+            "size_bytes": 5_427_029_150,
+            "local_dir": "Fun-CosyVoice3-0.5B",
+            "allow_patterns": (
+                "configuration.json",
+                "cosyvoice3.yaml",
+                "campplus.onnx",
+                "flow.pt",
+                "hift.pt",
+                "llm.pt",
+                "speech_tokenizer_v3.onnx",
+                "CosyVoice-BlankEN/config.json",
+                "CosyVoice-BlankEN/generation_config.json",
+                "CosyVoice-BlankEN/merges.txt",
+                "CosyVoice-BlankEN/model.safetensors",
+                "CosyVoice-BlankEN/tokenizer_config.json",
+                "CosyVoice-BlankEN/vocab.json",
+            ),
+            "fallback_steps": (
+                {
+                    "repo_id": "FunAudioLLM/Fun-CosyVoice3-0.5B-2512",
+                    "local_dir": "Fun-CosyVoice3-0.5B",
+                    "allow_patterns": (
+                        "configuration.json",
+                        "cosyvoice3.yaml",
+                        "campplus.onnx",
+                        "flow.pt",
+                        "hift.pt",
+                        "llm.pt",
+                        "speech_tokenizer_v3.onnx",
+                        "CosyVoice-BlankEN/config.json",
+                        "CosyVoice-BlankEN/generation_config.json",
+                        "CosyVoice-BlankEN/merges.txt",
+                        "CosyVoice-BlankEN/model.safetensors",
+                        "CosyVoice-BlankEN/tokenizer_config.json",
+                        "CosyVoice-BlankEN/vocab.json",
+                    ),
+                },
             ),
         },
     }
@@ -85,6 +131,65 @@ class CosyVoiceEngine:
                 }
             )
         return items
+
+    def catalog_models(self) -> list[dict[str, Any]]:
+        installed = {item["id"]: item for item in self.list_models()}
+        items: list[dict[str, Any]] = []
+        for model_id, definition in self.MODEL_DEFINITIONS.items():
+            download = self.MODEL_DOWNLOADS.get(model_id)
+            item = dict(installed.get(model_id, {}))
+            if not item:
+                item = {
+                    "id": model_id,
+                    "engine": "cosyvoice",
+                    "name": definition["name"],
+                    "version": definition["version"],
+                    "status": "available",
+                    "tasks": list(definition["tasks"]),
+                    "sample_rate": definition["sample_rate"],
+                    "requires_reference_audio": True,
+                    "size_bytes": download["size_bytes"] if download else None,
+                    "files": list(definition["required_files"]),
+                    "realtime_capable": False,
+                    "source_available": self.source_dir.joinpath("cosyvoice", "cli", "cosyvoice.py").is_file(),
+                    "python_available": self.python_executable.is_file(),
+                }
+            item["downloadable"] = bool(download)
+            item["download_source"] = download["source"] if download else None
+            item["download_sources"] = (
+                [download["source"], download["fallback_source"]]
+                if download and download.get("fallback_source")
+                else [download["source"]]
+                if download
+                else []
+            )
+            item["download_fallback_source"] = download.get("fallback_source") if download else None
+            item["download_size_bytes"] = download["size_bytes"] if download else None
+            items.append(item)
+        return items
+
+    def download_model(self, model_id: str, progress_callback: Any | None = None) -> dict[str, Any]:
+        download = self.MODEL_DOWNLOADS.get(model_id)
+        if not download:
+            raise FileNotFoundError(f"CosyVoice model has no configured download source: {model_id}")
+        download_with_fallback(
+            model_root=self.model_root,
+            primary_source=download["source"],
+            primary_steps=(
+                {
+                    "repo_id": download["repo_id"],
+                    "local_dir": download["local_dir"],
+                    "allow_patterns": download["allow_patterns"],
+                },
+            ),
+            fallback_source=download.get("fallback_source"),
+            fallback_steps=download.get("fallback_steps", ()),
+            progress_callback=progress_callback,
+        )
+        item = next((model for model in self.catalog_models() if model["id"] == model_id), None)
+        if not item or item.get("status") != "ready":
+            raise RuntimeError(f"CosyVoice model download completed but required files are still missing: {model_id}")
+        return item
 
     def capabilities(self, gpu_available: bool | None = None) -> dict[str, Any]:
         model_id = next(iter(self.MODEL_DEFINITIONS))

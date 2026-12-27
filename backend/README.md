@@ -20,9 +20,9 @@ python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
 
 模型接口会返回当前目录中可以使用的模型。当前模型 ID 包括 bs-roformer 和 uvr-mdx-net-inst-hq-5。创建分离任务时，把目标 ID 放到 model_id 字段即可切换模型。
 
-Seed-VC 权重和本地依赖从 models/downloads/seed-vc 读取。模型管理页通过 GET /api/v1/models/catalog 查看完整安装状态，并使用 POST /api/v1/models/{model_id}/download 从 ModelScope 下载可用的 Seed-VC 模型。下载任务通过 GET /api/v1/models/downloads/{job_id} 查询进度。当前目录会检查 checkpoint、配置、语音 tokenizer、声码器和其他运行依赖，只有完整模型才会标记为 ready。接口会优先使用项目内的 Seed-VC 虚拟环境，也可以通过 SONG_VOICE_SEED_VC_SOURCE 和 SONG_VOICE_SEED_VC_PYTHON 指定安装位置。
+Seed-VC 权重和本地依赖从 models/downloads/seed-vc 读取。模型管理页通过 GET /api/v1/models/catalog 查看完整安装状态，并使用 POST /api/v1/models/{model_id}/download 下载可用模型。Seed-VC 和 CosyVoice3 首选 ModelScope，ModelScope 下载失败时自动回退到 Hugging Face。BS-RoFormer 和 UVR-MDX-NET-Inst HQ 5 使用 Hugging Face 上的精确权重文件。下载任务通过 GET /api/v1/models/downloads/{job_id} 查询进度。Seed-VC 目录会检查 checkpoint、配置、语音 tokenizer、声码器和其他运行依赖，只有完整模型才会标记为 ready。接口会优先使用项目内的 Seed-VC 虚拟环境，也可以通过 SONG_VOICE_SEED_VC_SOURCE 和 SONG_VOICE_SEED_VC_PYTHON 指定安装位置。
 
-CosyVoice3 0.5B 权重从 models/downloads/cosyvoice/Fun-CosyVoice3-0.5B 读取。CosyVoice 源代码放在 backend/vendor/cosyvoice，默认使用前一个本地工作目录中的 CosyVoice 虚拟环境，也可以通过 SONG_VOICE_COSYVOICE_SOURCE、SONG_VOICE_COSYVOICE_MODEL_ROOT 和 SONG_VOICE_COSYVOICE_PYTHON 覆盖。该模型支持零样本复刻、跨语种复刻和带指令的配音。每次 TTS 任务在独立 Python 进程中加载模型，避免和 Seed-VC 的依赖及显存状态互相污染。
+CosyVoice3 0.5B 权重从 models/downloads/cosyvoice/Fun-CosyVoice3-0.5B 读取。模型管理页可以从 ModelScope 的 FunAudioLLM/Fun-CosyVoice3-0.5B-2512 一键下载完整权重和 tokenizer 文件。CosyVoice 源代码放在 backend/vendor/cosyvoice，默认使用前一个本地工作目录中的 CosyVoice 虚拟环境，也可以通过 SONG_VOICE_COSYVOICE_SOURCE、SONG_VOICE_COSYVOICE_MODEL_ROOT 和 SONG_VOICE_COSYVOICE_PYTHON 覆盖。该模型支持零样本复刻、跨语种复刻和带指令的配音。每次 TTS 任务在独立 Python 进程中加载模型，避免和 Seed-VC 的依赖及显存状态互相污染。
 
 实时变声使用 GET /api/v1/realtime/capabilities 查看能力。优先使用 seedvc-realtime（XLSR Tiny）模型，未安装时可以使用 seedvc-small-wavenet 作为实验性流式回退。实时推理要求 Seed-VC 专用 Python 环境具备 CUDA 或 Apple MPS，音频通过 WebSocket /api/v1/realtime/seedvc 以 float32 little-endian 单声道分块传输。回退模型会自动使用 FP32，专用实时模型才会启用请求中的 FP16。回退模型可以验证流式链路，但需要在目标 GPU 上实测推理耗时。
 
@@ -76,3 +76,4 @@ CosyVoice3 0.5B 权重从 models/downloads/cosyvoice/Fun-CosyVoice3-0.5B 读取�
 GET /api/v1/tts/capabilities 和 GET /api/v1/models?engine=cosyvoice 可用于检查模型、源码和 TTS Python 环境是否就绪。
 
 CosyVoice3 负责文字到说话声和配音，现有 Seed-VC 负责已唱歌声的音色转换。TTS 产物也可以作为后续 Seed-VC 转换或混音接口的人声输入。歌词加旋律直接生成歌声仍需要 DiffSinger 等歌声合成引擎。
+

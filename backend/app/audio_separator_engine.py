@@ -19,6 +19,52 @@ class AudioSeparatorUnavailable(RuntimeError):
 
 
 class AudioSeparatorEngine:
+    MODEL_DEFINITIONS = {
+        "bs-roformer": {
+            "name": "BS-RoFormer",
+            "version": "model_bs_roformer_ep_317_sdr_12.9755",
+            "sample_rate": 44100,
+            "files": (
+                "model_bs_roformer_ep_317_sdr_12.9755.ckpt",
+                "model_bs_roformer_ep_317_sdr_12.9755.yaml",
+            ),
+        },
+        "uvr-mdx-net-inst-hq-5": {
+            "name": "UVR-MDX-NET-Inst_HQ_5",
+            "version": "UVR-MDX-NET-Inst_HQ_5",
+            "sample_rate": 44100,
+            "files": ("UVR-MDX-NET-Inst_HQ_5.onnx",),
+        },
+    }
+    MODEL_DOWNLOADS = {
+        "bs-roformer": {
+            "source": "huggingface",
+            "repo_id": "lj1995/VoiceConversionWebUI",
+            "size_bytes": 319_822_958,
+            "files": (
+                {
+                    "filename": "pymss_weights/model_bs_roformer_ep_317_sdr_12.9755.ckpt",
+                    "target": "model_bs_roformer_ep_317_sdr_12.9755.ckpt",
+                },
+                {
+                    "filename": "pymss_weights/model_bs_roformer_ep_317_sdr_12.9755.yaml",
+                    "target": "model_bs_roformer_ep_317_sdr_12.9755.yaml",
+                },
+            ),
+        },
+        "uvr-mdx-net-inst-hq-5": {
+            "source": "huggingface",
+            "repo_id": "LeeAeron/uvr_mdx-net",
+            "size_bytes": 59_074_342,
+            "files": (
+                {
+                    "filename": "UVR-MDX-NET-Inst_HQ_5.onnx",
+                    "target": "UVR-MDX-NET-Inst_HQ_5.onnx",
+                },
+            ),
+        },
+    }
+
     def __init__(self, model_dir: Path) -> None:
         self.model_dir = model_dir.resolve()
         self.model_dir.mkdir(parents=True, exist_ok=True)
@@ -71,6 +117,66 @@ class AudioSeparatorEngine:
                 }
             )
         return items
+
+    def catalog_models(self) -> list[dict[str, Any]]:
+        installed = {item["id"]: item for item in self.list_models()}
+        items: list[dict[str, Any]] = []
+        for model_id, definition in self.MODEL_DEFINITIONS.items():
+            download = self.MODEL_DOWNLOADS.get(model_id)
+            item = dict(installed.get(model_id, {}))
+            if not item:
+                item = {
+                    "id": model_id,
+                    "engine": "uvr5",
+                    "name": definition["name"],
+                    "version": definition["version"],
+                    "status": "available",
+                    "tasks": ["vocals_separation"],
+                    "sample_rate": definition["sample_rate"],
+                    "requires_reference_audio": False,
+                    "size_bytes": download["size_bytes"] if download else None,
+                    "files": list(definition["files"]),
+                }
+            item["downloadable"] = bool(download)
+            item["download_source"] = download["source"] if download else None
+            item["download_sources"] = [download["source"]] if download else []
+            item["download_size_bytes"] = download["size_bytes"] if download else None
+            items.append(item)
+        return items
+
+    def download_model(self, model_id: str, progress_callback: Any | None = None) -> dict[str, Any]:
+        download = self.MODEL_DOWNLOADS.get(model_id)
+        if not download:
+            raise FileNotFoundError(f"UVR5 model has no configured download source: {model_id}")
+        try:
+            from huggingface_hub import hf_hub_download
+        except ImportError as exc:
+            raise RuntimeError("Hugging Face Hub SDK is not installed in the backend environment") from exc
+
+        temporary_root = self.model_dir / ".hf_downloads" / model_id
+        temporary_root.mkdir(parents=True, exist_ok=True)
+        try:
+            total_files = len(download["files"])
+            for index, file_info in enumerate(download["files"]):
+                if progress_callback:
+                    progress_callback(round(index / total_files * 100, 1))
+                downloaded = hf_hub_download(
+                    repo_id=download["repo_id"],
+                    filename=file_info["filename"],
+                    local_dir=str(temporary_root),
+                )
+                target = self.model_dir / file_info["target"]
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(downloaded, target)
+                if progress_callback:
+                    progress_callback(round((index + 1) / total_files * 100, 1))
+        finally:
+            shutil.rmtree(temporary_root, ignore_errors=True)
+
+        item = next((model for model in self.catalog_models() if model["id"] == model_id), None)
+        if not item or item.get("status") != "ready":
+            raise RuntimeError(f"UVR5 model download completed but required files are still missing: {model_id}")
+        return item
 
     def separate(
         self,

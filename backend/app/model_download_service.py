@@ -11,13 +11,18 @@ from .seed_vc_engine import SeedVcEngine
 class ModelDownloadManager:
     """Run model downloads outside the request thread and expose pollable state."""
 
-    def __init__(self, seed_vc_engine: SeedVcEngine) -> None:
-        self.seed_vc_engine = seed_vc_engine
+    def __init__(self, downloaders: dict[str, Any] | SeedVcEngine) -> None:
+        if isinstance(downloaders, dict):
+            self.downloaders = dict(downloaders)
+        else:
+            self.downloaders = {"seedvc": downloaders}
         self._jobs: dict[str, dict[str, Any]] = {}
         self._lock = threading.Lock()
         self._download_lock = threading.Lock()
 
-    def start(self, model_id: str) -> dict[str, Any]:
+    def start(self, model_id: str, engine: str = "seedvc") -> dict[str, Any]:
+        if engine not in self.downloaders:
+            raise ValueError(f"没有配置模型下载器: {engine}")
         with self._lock:
             for job in self._jobs.values():
                 if job["model_id"] == model_id and job["status"] == "downloading":
@@ -35,7 +40,7 @@ class ModelDownloadManager:
             }
             self._jobs[job_id] = job
 
-        thread = threading.Thread(target=self._run, args=(job_id, model_id), daemon=True)
+        thread = threading.Thread(target=self._run, args=(job_id, model_id, engine), daemon=True)
         thread.start()
         return dict(job)
 
@@ -48,7 +53,7 @@ class ModelDownloadManager:
         with self._lock:
             return [dict(job) for job in self._jobs.values()]
 
-    def _run(self, job_id: str, model_id: str) -> None:
+    def _run(self, job_id: str, model_id: str, engine: str) -> None:
         try:
             with self._download_lock:
                 self._update(job_id, message="正在下载模型文件")
@@ -56,7 +61,7 @@ class ModelDownloadManager:
                 def progress(value: float) -> None:
                     self._update(job_id, progress=value, message="正在下载模型文件")
 
-                self.seed_vc_engine.download_model(model_id, progress_callback=progress)
+                self.downloaders[engine].download_model(model_id, progress_callback=progress)
             self._update(
                 job_id,
                 status="completed",
