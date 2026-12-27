@@ -774,7 +774,7 @@ export const ProjectWorkbenchPage: React.FC = () => {
 
   const handleSnippetPreview = async () => {
     const useRvc = conversionEngine === 'rvc';
-    if (!project?.id || !artifacts.vocals || (!useRvc && !artifacts.reference)) return;
+    if (!project?.id || !artifacts.vocals || (!useRvc && !artifacts.reference) || (useRvc && !rvcModel)) return;
     stopPlayback();
     stopSnip();
     setErrorMsg('');
@@ -845,7 +845,7 @@ export const ProjectWorkbenchPage: React.FC = () => {
 
   const handleFullConversion = async () => {
     const useRvc = conversionEngine === 'rvc';
-    if (!project?.id || !artifacts.vocals || (!useRvc && !artifacts.reference)) return;
+    if (!project?.id || !artifacts.vocals || (!useRvc && !artifacts.reference) || (useRvc && !rvcModel)) return;
     stopPlayback();
     stopSnip();
     setErrorMsg('');
@@ -1646,7 +1646,7 @@ export const ProjectWorkbenchPage: React.FC = () => {
                     type="button"
                     className="btn"
                     style={{ height: 26, fontSize: 12 }}
-                    disabled={!artifacts.vocals || (conversionEngine === 'seedvc' && !artifacts.reference) || Boolean(busyAction)}
+                    disabled={!artifacts.vocals || (conversionEngine === 'seedvc' && !artifacts.reference) || (conversionEngine === 'rvc' && !rvcModel) || Boolean(busyAction)}
                     onClick={() => void handleSnippetPreview()}
                   >
                     生成试听片段（{snipLenSec}秒）

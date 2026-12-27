@@ -6,11 +6,15 @@ import {
   MessageSquareText,
   Mic,
   Package,
+  PanelLeftClose,
+  PanelLeftOpen,
   SlidersHorizontal,
   AudioWaveform,
 } from 'lucide-react';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { ConfirmModal } from '@/components/ConfirmModal';
+
+const LS_RAIL_COLLAPSED = 'svs_rail_collapsed';
 
 const NAV_GROUPS = [
   {
@@ -59,6 +63,35 @@ export const AppShell: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
+  const [railCollapsed, setRailCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(LS_RAIL_COLLAPSED) === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleRail = () => {
+    setRailCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(LS_RAIL_COLLAPSED, next ? '1' : '0');
+      } catch {}
+      window.setTimeout(() => window.dispatchEvent(new Event('resize')), 180);
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        toggleRail();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   useEffect(() => {
     void probeBackend();
@@ -93,6 +126,16 @@ export const AppShell: React.FC = () => {
       {/* 44px Clean Top App Bar (Zero Project Leakage) */}
       <header className="topbar">
         <div className="topbar-left">
+          <button
+            type="button"
+            className="rail-toggle-btn"
+            onClick={toggleRail}
+            title={railCollapsed ? '展开侧边栏（Ctrl+B）' : '收起侧边栏（Ctrl+B）'}
+            aria-label={railCollapsed ? '展开侧边栏' : '收起侧边栏'}
+            aria-expanded={!railCollapsed}
+          >
+            {railCollapsed ? <PanelLeftOpen size={16} strokeWidth={1.7} /> : <PanelLeftClose size={16} strokeWidth={1.7} />}
+          </button>
           <img className="brand-mark" src="/assets/brand-logo.jpg" alt="声音研究中心" />
           <span className="brand-name">声音研究中心</span>
           <span className="slash-sep">/</span>
@@ -141,11 +184,14 @@ export const AppShell: React.FC = () => {
 
       {/* Main Studio Body */}
       <div className="workspace-body">
-        <aside className="rail">
+        <aside className={`rail ${railCollapsed ? 'collapsed' : ''}`}>
           <div>
             {NAV_GROUPS.map((group, gIdx) => (
               <div key={group.label}>
-                <div className="rail-section-label" style={gIdx > 0 ? { marginTop: 10 } : undefined}>
+                <div
+                  className={`rail-section-label ${gIdx === 0 ? 'first-group' : ''}`}
+                  style={gIdx > 0 && !railCollapsed ? { marginTop: 10 } : undefined}
+                >
                   {group.label}
                 </div>
                 <nav className="rail-nav">
@@ -158,10 +204,11 @@ export const AppShell: React.FC = () => {
                       <NavLink
                         key={item.to}
                         to={item.to}
+                        title={railCollapsed ? item.label : undefined}
                         className={`rail-item ${matchActive ? 'active' : ''}`}
                       >
-                        <Icon size={15} strokeWidth={1.6} />
-                        <span>{item.label}</span>
+                        <Icon size={16} strokeWidth={1.6} style={{ flexShrink: 0 }} />
+                        <span className="rail-item-label">{item.label}</span>
                       </NavLink>
                     );
                   })}
@@ -171,51 +218,72 @@ export const AppShell: React.FC = () => {
           </div>
 
           {/* Compact Hardware Telemetry Block */}
-          <div className="hw-dock">
-            <div className="hw-head">
-              <span>{runtimeMode === 'desktop' ? '本地显卡' : '远程节点'}</span>
-              {gpuTemp != null && (
-                <span className="mono" style={{ color: gpuTemp >= 80 ? 'var(--accent-rose)' : 'var(--accent-emerald)' }}>
-                  {gpuTemp}°C
-                </span>
-              )}
-            </div>
-            <div className="hw-name" title={runtime.gpu?.name ?? '未连接'}>
-              {runtime.gpu?.name?.replace(/^NVIDIA GeForce\s+/i, '') ?? '未连接本地服务'}
-            </div>
-            <div>
-              <div className="mono" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: 'var(--text-secondary)', marginBottom: 4 }}>
-                <span>显存占用</span>
-                <span style={{ color: 'var(--text-primary)' }}>
-                  {vramUsedGb} / {vramTotalGb} GB
-                </span>
-              </div>
-              <div className="hair-bar">
+          {railCollapsed ? (
+            <div
+              className="hw-dock-mini"
+              title={`${runtime.gpu?.name ?? '未连接'} · 显存 ${vramUsedGb}/${vramTotalGb} GB${gpuUtilPct != null ? ` · 核心 ${gpuUtilPct}%` : ''}${gpuTemp != null ? ` · ${gpuTemp}°C` : ''} · ${readyModelCount} 模型`}
+            >
+              <span className={`status-dot ${backendLive ? 'green' : ''}`} />
+              <div className="hair-bar" style={{ width: '100%' }}>
                 <div
                   className="hair-bar-fill"
                   style={{
                     width: `${vramPct}%`,
-                    background: runtimeMode === 'cloud' ? 'var(--accent-cyan)' : 'var(--text-primary)',
+                    background: runtimeMode === 'cloud' ? 'var(--accent-cyan)' : 'var(--accent-amber)',
                   }}
                 />
               </div>
+              <span className="mono" style={{ fontSize: 9.5, color: 'var(--text-secondary)' }}>
+                {gpuTemp != null ? `${gpuTemp}°` : `${vramPct}%`}
+              </span>
             </div>
-            {gpuUtilPct != null && (
+          ) : (
+            <div className="hw-dock">
+              <div className="hw-head">
+                <span>{runtimeMode === 'desktop' ? '本地显卡' : '远程节点'}</span>
+                {gpuTemp != null && (
+                  <span className="mono" style={{ color: gpuTemp >= 80 ? 'var(--accent-rose)' : 'var(--accent-emerald)' }}>
+                    {gpuTemp}°C
+                  </span>
+                )}
+              </div>
+              <div className="hw-name" title={runtime.gpu?.name ?? '未连接'}>
+                {runtime.gpu?.name?.replace(/^NVIDIA GeForce\s+/i, '') ?? '未连接本地服务'}
+              </div>
               <div>
                 <div className="mono" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: 'var(--text-secondary)', marginBottom: 4 }}>
-                  <span>GPU 核心</span>
-                  <span style={{ color: 'var(--text-primary)' }}>{gpuUtilPct}%</span>
+                  <span>显存占用</span>
+                  <span style={{ color: 'var(--text-primary)' }}>
+                    {vramUsedGb} / {vramTotalGb} GB
+                  </span>
                 </div>
                 <div className="hair-bar">
-                  <div className="hair-bar-fill" style={{ width: `${gpuUtilPct}%`, background: 'var(--accent-cyan)' }} />
+                  <div
+                    className="hair-bar-fill"
+                    style={{
+                      width: `${vramPct}%`,
+                      background: runtimeMode === 'cloud' ? 'var(--accent-cyan)' : 'var(--text-primary)',
+                    }}
+                  />
                 </div>
               </div>
-            )}
-            <div className="hw-foot mono">
-              <span>{runtime.disk_free_gb != null ? `${runtime.disk_free_gb} GB 可用` : '免账号模式'}</span>
-              <span>{readyModelCount} 模型</span>
+              {gpuUtilPct != null && (
+                <div>
+                  <div className="mono" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: 'var(--text-secondary)', marginBottom: 4 }}>
+                    <span>GPU 核心</span>
+                    <span style={{ color: 'var(--text-primary)' }}>{gpuUtilPct}%</span>
+                  </div>
+                  <div className="hair-bar">
+                    <div className="hair-bar-fill" style={{ width: `${gpuUtilPct}%`, background: 'var(--accent-cyan)' }} />
+                  </div>
+                </div>
+              )}
+              <div className="hw-foot mono">
+                <span>{runtime.disk_free_gb != null ? `${runtime.disk_free_gb} GB 可用` : '免账号模式'}</span>
+                <span>{readyModelCount} 模型</span>
+              </div>
             </div>
-          </div>
+          )}
         </aside>
 
         <main className="stage">
