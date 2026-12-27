@@ -20,6 +20,7 @@ import type {
 } from '@/types/api';
 import { getRuntimeForMode } from '@/data/mockStudioData';
 import { detectDefaultDesktopApiUrl } from '@/utils/desktopBridge';
+import { decorateVaultItems } from '@/utils/voiceVaultMeta';
 
 export interface ApiClientConfig {
   baseUrl: string;
@@ -202,6 +203,7 @@ export class StudioApiClient {
               project_id: project.id,
               project_name: project.name,
               filename: art.filename,
+              sha256: art.sha256 ?? null,
               duration_ms: art.duration_ms ?? null,
               sample_rate: art.sample_rate ?? null,
               size_bytes: art.size_bytes ?? null,
@@ -214,7 +216,7 @@ export class StudioApiClient {
         }
       })
     );
-    return results.sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
+    return decorateVaultItems(results);
   }
 
   async listProjects(page = 1, pageSize = 50, status?: string): Promise<{ items: Project[]; total: number }> {

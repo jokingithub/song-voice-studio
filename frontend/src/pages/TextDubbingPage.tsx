@@ -367,7 +367,9 @@ export const TextDubbingPage: React.FC = () => {
                     style={{ justifyContent: 'space-between', height: 26, fontSize: 11.5, border: 'none', background: promptArtifact?.filename === item.filename ? '#1d2028' : 'transparent' }}
                     onClick={() => void handleReuseVault(item)}
                   >
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.filename}</span>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {item.pinned ? '★ ' : ''}{item.display_name || item.filename}
+                    </span>
                     <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
                       {item.duration_ms ? `${(item.duration_ms / 1000).toFixed(1)}s` : ''}
                     </span>

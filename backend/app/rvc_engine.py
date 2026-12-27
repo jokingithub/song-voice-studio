@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import importlib.util
+import hashlib
 import logging
 import os
-import shutil
 import subprocess
 import sys
 import threading
@@ -15,7 +15,6 @@ from .settings import (
     RVC_BASE_MODEL_ROOT,
     RVC_MODEL_ROOT,
     RVC_PYTHON,
-    RUNTIME_ROOT,
     ensure_bundled_tools_on_path,
 )
 
@@ -330,7 +329,8 @@ class RvcEngine:
             relative_stem = model_path.relative_to(self.model_root).with_suffix("").as_posix()
             model_id = relative_stem.replace("/", "__")
             if model_id in used_ids:
-                model_id = f"{model_path.stem}__{abs(hash(relative_stem)) % 100000}"
+                suffix = hashlib.sha1(relative_stem.encode("utf-8")).hexdigest()[:8]
+                model_id = f"{model_path.stem}__{suffix}"
             used_ids.add(model_id)
             index_path = self._find_adjacent_index(model_path)
             records.append(

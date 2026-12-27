@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Download,
+  FolderOpen,
   Pause,
   Play,
   Plus,
@@ -25,6 +26,8 @@ import type {
 } from '@/types/api';
 import { RotaryKnob } from '@/components/RotaryKnob';
 import { VuMeter } from '@/components/VuMeter';
+import { useSettingsStore } from '@/stores/settingsStore';
+import { openFolderDesktop } from '@/utils/desktopBridge';
 
 type TrackKey = 'source' | 'vocals' | 'inst' | 'converted' | 'mix';
 type StepId = 1 | 2 | 3 | 4 | 5;
@@ -178,6 +181,7 @@ const TrackLaneCanvas: React.FC<TrackLaneCanvasProps> = ({ peaks, color, progres
 export const ProjectWorkbenchPage: React.FC = () => {
   const { projectId: routeProjectId } = useParams<{ projectId?: string }>();
   const navigate = useNavigate();
+  const { storagePaths, runtime } = useSettingsStore();
 
   const [project, setProject] = useState<Project | null>(null);
   const [projectName, setProjectName] = useState('未命名歌曲项目');
@@ -198,14 +202,15 @@ export const ProjectWorkbenchPage: React.FC = () => {
   const [sepDereverb, setSepDereverb] = useState(false);
   const [sepDenoise, setSepDenoise] = useState(false);
 
-  // Step 03 Seed-VC params
+  // Step 03 Seed-VC / RVC params
   const [conversionEngine, setConversionEngine] = useState<'seedvc' | 'rvc'>('seedvc');
   const [seedModel, setSeedModel] = useState('seedvc-base-f0');
   const [rvcModel, setRvcModel] = useState('');
-  const [rvcIndexModel, setRvcIndexModel] = useState('');
+  const [rvcUseIndex, setRvcUseIndex] = useState(true);
   const [rvcF0Method, setRvcF0Method] = useState<'rmvpe' | 'crepe' | 'harvest' | 'pm'>('rmvpe');
   const [rvcIndexRate, setRvcIndexRate] = useState(0.75);
   const [rvcProtect, setRvcProtect] = useState(0.33);
+  const [catalogModels, setCatalogModels] = useState<ModelItem[]>([]);
   const [stepsCount, setStepsCount] = useState(30);
   const [pitchShift, setPitchShift] = useState(0);
   const [lengthAdjust, setLengthAdjust] = useState(1.0);
@@ -302,6 +307,9 @@ export const ProjectWorkbenchPage: React.FC = () => {
 
   // Load models, mix presets, vault refs once
   useEffect(() => {
+    void studioApi.listModelCatalog().then((cat) => {
+      if (cat) setCatalogModels(cat);
+    });
     void studioApi.listModels().then((m) => {
       if (!m) return;
       setModels(m);
@@ -790,7 +798,7 @@ export const ProjectWorkbenchPage: React.FC = () => {
             engine: 'rvc',
             vocal_artifact_id: artifacts.vocals.id,
             voice_model_id: rvcModel || null,
-            index_model_id: rvcIndexModel || null,
+            index_model_id: rvcUseIndex ? (selectedRvcModel?.index_model_id ?? null) : null,
             f0_method: rvcF0Method,
             index_rate: rvcIndexRate,
             protect: rvcProtect,
@@ -858,7 +866,7 @@ export const ProjectWorkbenchPage: React.FC = () => {
             engine: 'rvc',
             vocal_artifact_id: artifacts.vocals.id,
             voice_model_id: rvcModel || null,
-            index_model_id: rvcIndexModel || null,
+            index_model_id: rvcUseIndex ? (selectedRvcModel?.index_model_id ?? null) : null,
             f0_method: rvcF0Method,
             index_rate: rvcIndexRate,
             protect: rvcProtect,
@@ -978,6 +986,11 @@ export const ProjectWorkbenchPage: React.FC = () => {
   const uvrModels = models.filter((m) => m.engine === 'uvr5');
   const seedModels = models.filter((m) => m.engine === 'seedvc' && m.id !== 'seedvc-realtime');
   const rvcModels = models.filter((m) => m.engine === 'rvc' && m.id !== 'rvc-base-assets');
+  const selectedRvcModel = rvcModels.find((m) => m.id === rvcModel) ?? null;
+  const rvcBaseAsset = catalogModels.find((m) => m.id === 'rvc-base-assets') ?? null;
+  const rvcRuntimeOk = rvcBaseAsset ? rvcBaseAsset.runtime_available !== false : Boolean(runtime.capabilities?.rvc_conversion);
+  const rvcBaseAssetsOk = rvcBaseAsset ? rvcBaseAsset.status === 'ready' : true;
+  const rvcModelDir = `${storagePaths?.model_root || runtime.model_root || 'models/downloads'}\\rvc`;
   const anySolo = activeLanes.some((l) => tracks[l.key]?.solo);
   const audibleNames = activeLanes
     .filter((l) => (anySolo ? tracks[l.key]?.solo : !tracks[l.key]?.mute))
@@ -1525,12 +1538,68 @@ export const ProjectWorkbenchPage: React.FC = () => {
                         style={{ height: 24, padding: '0 8px', fontSize: 11 }}
                         onClick={() => void handleReuseVaultRef(v)}
                       >
-                        {v.filename.replace(/\.[^.]+$/, '')}
+                        {v.pinned ? '★ ' : ''}{v.display_name || v.filename.replace(/\.[^.]+$/, '')}
                       </button>
                     ))}
                   </div>
                 )}
               </div>
+              )}
+
+              {conversionEngine === 'rvc' && (
+                <div
+                  className="studio-panel"
+                  style={{
+                    padding: '10px 13px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    flexWrap: 'wrap',
+                    borderColor: !rvcRuntimeOk || !rvcBaseAssetsOk ? 'rgba(217,155,67,0.4)' : 'var(--border-subtle)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12 }}>
+                    <span className={`status-dot ${rvcRuntimeOk && rvcBaseAssetsOk && rvcModels.length > 0 ? 'green' : ''}`} />
+                    {!rvcBaseAssetsOk ? (
+                      <span style={{ color: 'var(--accent-amber)' }}>
+                        缺少 RVC 基础推理资源（Hubert + RMVPE），请先在「模型管理」一键下载
+                      </span>
+                    ) : !rvcRuntimeOk ? (
+                      <span style={{ color: '#f0959c' }}>
+                        未检测到 RVC 独立 Python 环境（rvc-python），请检查后端安装说明
+                      </span>
+                    ) : rvcModels.length === 0 ? (
+                      <span style={{ color: 'var(--text-secondary)' }}>
+                        RVC 引擎已就绪，将个人 <span className="mono">.pth / .index</span> 音色放入目录后刷新即可使用
+                      </span>
+                    ) : (
+                      <span style={{ color: 'var(--text-secondary)' }}>
+                        RVC 引擎已就绪 · 检测到 {rvcModels.length} 个本地音色模型
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    {!rvcBaseAssetsOk && (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        style={{ height: 24, padding: '0 9px', fontSize: 11.5 }}
+                        onClick={() => navigate('/models')}
+                      >
+                        前往下载基础资源
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ height: 24, padding: '0 9px', fontSize: 11.5 }}
+                      onClick={() => void openFolderDesktop(rvcModelDir)}
+                    >
+                      <FolderOpen size={12} /> 打开 RVC 目录
+                    </button>
+                  </div>
+                </div>
               )}
 
               <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: 10 }}>
@@ -1587,7 +1656,24 @@ export const ProjectWorkbenchPage: React.FC = () => {
                   <>
                     <RotaryKnob label="Index Rate" value={rvcIndexRate} min={0} max={1} step={0.05} accent="violet" formatValue={(v) => v.toFixed(2)} onChange={setRvcIndexRate} />
                     <RotaryKnob label="清辅音保护" value={rvcProtect} min={0} max={0.5} step={0.01} accent="cyan" formatValue={(v) => v.toFixed(2)} onChange={setRvcProtect} />
-                    <RotaryKnob label="索引文件" value={rvcIndexModel ? 1 : 0} min={0} max={1} step={1} accent="amber" formatValue={() => (rvcIndexModel ? '已启用' : '自动')} onChange={() => setRvcIndexModel(rvcIndexModel ? '' : rvcModel)} />
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8, padding: '4px 6px' }}>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12, cursor: selectedRvcModel?.index_model_id ? 'pointer' : 'not-allowed', opacity: selectedRvcModel?.index_model_id ? 1 : 0.45 }}>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(selectedRvcModel?.index_model_id && rvcUseIndex)}
+                          disabled={!selectedRvcModel?.index_model_id}
+                          onChange={(e) => setRvcUseIndex(e.target.checked)}
+                        />
+                        <span>{selectedRvcModel?.index_model_id ? (rvcUseIndex ? '已启用索引' : '已关闭索引') : '无配套索引'}</span>
+                      </label>
+                      <span
+                        className="mono"
+                        style={{ fontSize: 10.5, color: 'var(--text-muted)', maxWidth: 130, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                        title={selectedRvcModel?.index_model_id ?? '该 .pth 模型未检测到配套 .index 文件'}
+                      >
+                        {selectedRvcModel?.index_model_id ? selectedRvcModel.index_model_id : '可选 .index 特征检索'}
+                      </span>
+                    </div>
                   </>
                 ) : (
                   <>

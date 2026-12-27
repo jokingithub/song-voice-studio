@@ -154,6 +154,9 @@ export interface ModelItem {
   realtime_capable?: boolean;
   realtime_mode?: 'realtime' | 'experimental_fallback' | string;
   files?: string[];
+  index_model_id?: string | null;
+  runtime_available?: boolean;
+  base_assets_available?: boolean;
   downloadable?: boolean;
   download_source?: string | null;
   download_sources?: string[];
@@ -374,6 +377,10 @@ export interface ReferenceVaultItem {
   project_id: string;
   project_name: string;
   filename: string;
+  display_name?: string;
+  pinned?: boolean;
+  prompt_text?: string;
+  sha256?: string | null;
   duration_ms: number | null;
   sample_rate: number | null;
   size_bytes: number | null;

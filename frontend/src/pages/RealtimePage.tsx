@@ -138,8 +138,8 @@ export const RealtimePage: React.FC = () => {
         items.forEach((item) => knownReferenceIdsRef.current.add(item.artifact_id));
         if (items.length && !referenceArtifactId) {
           setReferenceArtifactId(items[0].artifact_id);
-          setReferenceName(items[0].filename);
-          setStatusText('已加载历史参考音色');
+          setReferenceName(items[0].display_name || items[0].filename);
+          setStatusText('已加载参考音色');
         }
       })
       .catch(() => setVaultRefs([]));
@@ -546,57 +546,43 @@ export const RealtimePage: React.FC = () => {
             </div>
             <select
               className="field-select"
-              value={referenceArtifactId ?? selectedVoice}
+              value={referenceArtifactId ?? ''}
               onChange={(e) => {
                 const val = e.target.value;
                 const vaultMatch = vaultRefs.find((item) => item.artifact_id === val);
                 if (vaultMatch) {
                   setReferenceArtifactId(vaultMatch.artifact_id);
-                  setReferenceName(vaultMatch.filename);
-                  setStatusText('已选择历史参考音色');
+                  setReferenceName(vaultMatch.display_name || vaultMatch.filename);
+                  setStatusText('已选择参考音色');
                 } else {
-                  const voiceMatch = voices.find((v) => v.id === val || v.artifact_id === val);
-                  setSelectedVoice(voiceMatch?.id ?? val);
-                  if (voiceMatch?.artifact_id && knownReferenceIdsRef.current.has(voiceMatch.artifact_id)) {
-                    setReferenceArtifactId(voiceMatch.artifact_id);
-                    setReferenceName(voiceMatch.name);
-                  } else {
-                    setReferenceArtifactId(null);
-                    setReferenceName('未上传实时参考音频');
-                  }
+                  setReferenceArtifactId(null);
+                  setReferenceName('未上传实时参考音频');
                 }
               }}
-              style={{
-                width: '100%',
-                padding: '8px 10px',
-                borderRadius: 8,
-                background: '#121620',
-                color: 'var(--text-primary)',
-                border: '1px solid var(--border-medium)',
-              }}
             >
-              {vaultRefs.length > 0 && (
-                <optgroup label="真实历史参考音频（可直接启动实时变声）">
-                  {vaultRefs.map((item) => (
+              {vaultRefs.length === 0 ? (
+                <option value="">暂无可用参考音色，请先上传一段干声</option>
+              ) : (
+                vaultRefs.map((item) => {
+                  const durLabel = item.duration_ms ? `（${(item.duration_ms / 1000).toFixed(1)} 秒）` : '';
+                  const star = item.pinned ? '★ ' : '';
+                  return (
                     <option key={item.artifact_id} value={item.artifact_id}>
-                      {item.filename} · {item.project_name}
+                      {star}{item.display_name || item.filename}{durLabel}
                     </option>
-                  ))}
-                </optgroup>
+                  );
+                })
               )}
-              <optgroup label="本地音色预设">
-                {voices.map((v) => (
-                  <option key={v.id} value={v.artifact_id ?? v.id}>
-                    {v.name} ({v.engine.toUpperCase()})
-                  </option>
-                ))}
-              </optgroup>
             </select>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10 }}>
               <button className="btn" onClick={() => referenceInputRef.current?.click()} disabled={uploadingReference}>
                 <UploadCloud size={14} /> {uploadingReference ? '上传中…' : '上传实时参考音频'}
               </button>
-              <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+              <span
+                className="mono"
+                style={{ fontSize: 11, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}
+                title={referenceName}
+              >
                 {referenceName}
               </span>
               <input

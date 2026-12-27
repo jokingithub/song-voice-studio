@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Download, RefreshCw } from 'lucide-react';
+import { Download, FolderOpen, RefreshCw } from 'lucide-react';
 import { useModelStore } from '@/stores/modelStore';
 import { useSettingsStore } from '@/stores/settingsStore';
+import { openFolderDesktop } from '@/utils/desktopBridge';
 
 function formatBytesHuman(bytes?: number | null): string {
   if (!bytes || bytes <= 0) return '--';
@@ -21,7 +22,8 @@ function formatDownloadSource(src?: string | null): string {
 
 export const ModelsPage: React.FC = () => {
   const { models, refreshModels, startDownload } = useModelStore();
-  const { probeBackend } = useSettingsStore();
+  const { probeBackend, storagePaths, runtime } = useSettingsStore();
+  const rvcModelDir = `${storagePaths?.model_root || runtime.model_root || 'models/downloads'}\\rvc`;
   const [filter, setFilter] = useState<'all' | 'ready' | 'downloadable'>('all');
   const [refreshing, setRefreshing] = useState(false);
 
@@ -112,7 +114,21 @@ export const ModelsPage: React.FC = () => {
                     ? 'var(--accent-amber)'
                     : m.engine === 'seedvc'
                     ? 'var(--accent-cyan)'
+                    : m.engine === 'rvc'
+                    ? 'var(--accent-emerald)'
                     : 'var(--accent-violet)';
+                const rvcMissingHint =
+                  m.engine === 'rvc' && !isReady && !isDownloading && !isError
+                    ? m.id === 'rvc-base-assets'
+                      ? m.runtime_available === false
+                        ? '可一键下载 Hubert + RMVPE；同时需准备 RVC 独立 Python 环境'
+                        : '点击右侧一键下载 Hubert + RMVPE 后即可运行 RVC 变声'
+                      : m.base_assets_available === false
+                      ? '请先一键下载「RVC 基础推理资源」（Hubert + RMVPE）'
+                      : m.runtime_available === false
+                      ? '缺少 RVC 独立 Python 环境（rvc-python）'
+                      : ''
+                    : '';
 
                 return (
                   <div key={m.id} className="model-row">
@@ -181,6 +197,12 @@ export const ModelsPage: React.FC = () => {
                         </div>
                       )}
 
+                      {rvcMissingHint && (
+                        <div style={{ marginTop: 6, fontSize: 11.5, color: 'var(--accent-amber)' }}>
+                          {rvcMissingHint}
+                        </div>
+                      )}
+
                       {isError && m.download_error && (
                         <div style={{ marginTop: 6, fontSize: 11.5, color: '#f0959c', wordBreak: 'break-word' }}>
                           {m.download_error}
@@ -223,6 +245,15 @@ export const ModelsPage: React.FC = () => {
                               <Download size={13} /> 一键下载
                             </>
                           )}
+                        </button>
+                      ) : m.engine === 'rvc' ? (
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ height: 28, fontSize: 12 }}
+                          onClick={() => void openFolderDesktop(rvcModelDir)}
+                        >
+                          <FolderOpen size={13} /> 打开 RVC 目录
                         </button>
                       ) : (
                         <span className="chip" style={{ color: 'var(--text-muted)' }}>

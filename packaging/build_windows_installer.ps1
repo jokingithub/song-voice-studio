@@ -1,10 +1,11 @@
-﻿<#
+<#
 .SYNOPSIS
   Build the standalone Windows NSIS installer for 声音研究中心 (Tauri 2).
 #>
 param(
   [string]$PythonCoreDir = "",
   [string]$PythonTtsDir = "",
+  [string]$PythonRvcDir = "",
   [string]$SeedVcSourceDir = "",
   [string]$FfmpegBinDir = "",
   [switch]$SkipPythonRuntimes
@@ -42,6 +43,7 @@ python (Join-Path $PSScriptRoot "generate_icons.py")
 & (Join-Path $PSScriptRoot "prepare_payload.ps1") `
   -PythonCoreDir $PythonCoreDir `
   -PythonTtsDir $PythonTtsDir `
+  -PythonRvcDir $PythonRvcDir `
   -SeedVcSourceDir $SeedVcSourceDir `
   -FfmpegBinDir $FfmpegBinDir `
   -SkipPythonRuntimes:$SkipPythonRuntimes
