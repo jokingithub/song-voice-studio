@@ -199,7 +199,13 @@ export const ProjectWorkbenchPage: React.FC = () => {
   const [sepDenoise, setSepDenoise] = useState(false);
 
   // Step 03 Seed-VC params
+  const [conversionEngine, setConversionEngine] = useState<'seedvc' | 'rvc'>('seedvc');
   const [seedModel, setSeedModel] = useState('seedvc-base-f0');
+  const [rvcModel, setRvcModel] = useState('');
+  const [rvcIndexModel, setRvcIndexModel] = useState('');
+  const [rvcF0Method, setRvcF0Method] = useState<'rmvpe' | 'crepe' | 'harvest' | 'pm'>('rmvpe');
+  const [rvcIndexRate, setRvcIndexRate] = useState(0.75);
+  const [rvcProtect, setRvcProtect] = useState(0.33);
   const [stepsCount, setStepsCount] = useState(30);
   const [pitchShift, setPitchShift] = useState(0);
   const [lengthAdjust, setLengthAdjust] = useState(1.0);
@@ -303,6 +309,8 @@ export const ProjectWorkbenchPage: React.FC = () => {
       if (uvr.length) setSepModel(uvr[0].id);
       const sv = m.filter((x) => x.engine === 'seedvc' && x.id !== 'seedvc-realtime');
       if (sv.length) setSeedModel(sv.some((x) => x.id === 'seedvc-base-f0') ? 'seedvc-base-f0' : sv[0].id);
+      const rv = m.filter((x) => x.engine === 'rvc' && x.id !== 'rvc-base-assets');
+      if (rv.length) setRvcModel(rv[0].id);
     });
     void studioApi.getMixPresets().then((res) => {
       if (res.items?.length) setMixPresets(res.items);
@@ -446,13 +454,13 @@ export const ProjectWorkbenchPage: React.FC = () => {
       list.push({ key: 'inst', title: '纯净伴奏', meta: `${sepModel}`, color: '#9589c4' });
     }
     if (artifacts.converted_vocal) {
-      list.push({ key: 'converted', title: '变声人声', meta: `Seed-VC`, color: '#d99b43' });
+      list.push({ key: 'converted', title: '变声人声', meta: conversionEngine === 'rvc' ? 'RVC' : 'Seed-VC', color: '#d99b43' });
     }
     if (artifacts.mix) {
       list.push({ key: 'mix', title: '混音成品', meta: artifacts.mix.filename, color: '#4ade80' });
     }
     return list;
-  }, [artifacts, sepModel]);
+  }, [artifacts, conversionEngine, sepModel]);
 
   const effectiveGainForKey = useCallback(
     (key: TrackKey) => {
@@ -765,7 +773,8 @@ export const ProjectWorkbenchPage: React.FC = () => {
   };
 
   const handleSnippetPreview = async () => {
-    if (!project?.id || !artifacts.vocals || !artifacts.reference) return;
+    const useRvc = conversionEngine === 'rvc';
+    if (!project?.id || !artifacts.vocals || (!useRvc && !artifacts.reference)) return;
     stopPlayback();
     stopSnip();
     setErrorMsg('');
@@ -776,21 +785,40 @@ export const ProjectWorkbenchPage: React.FC = () => {
       const maxMs = Math.round(artifacts.vocals.duration_ms || durationSec * 1000 || 15000);
       const startMs = Math.max(0, Math.round(snipStartSec * 1000));
       const endMs = Math.min(maxMs, startMs + snipLenSec * 1000);
-      const job = await studioApi.startConversionPreview(project.id, {
-        engine: 'seedvc',
-        vocal_artifact_id: artifacts.vocals.id,
-        voice_model_id: seedModel,
-        reference_artifact_id: artifacts.reference.id,
-        pitch_shift: pitchShift,
-        diffusion_steps: stepsCount,
-        length_adjust: lengthAdjust,
-        inference_cfg_rate: cfgRate,
-        f0_condition: seedModel === 'seedvc-base-f0',
-        auto_f0_adjust: autoF0,
-        segment_start_ms: startMs,
-        segment_end_ms: Math.max(startMs + 1000, endMs),
-      });
-      const done = await pollJobUntilDone(job.id, 'Seed-VC 片段试听');
+      const job = await studioApi.startConversionPreview(project.id, useRvc
+        ? {
+            engine: 'rvc',
+            vocal_artifact_id: artifacts.vocals.id,
+            voice_model_id: rvcModel || null,
+            index_model_id: rvcIndexModel || null,
+            f0_method: rvcF0Method,
+            index_rate: rvcIndexRate,
+            protect: rvcProtect,
+            reference_artifact_id: null,
+            pitch_shift: pitchShift,
+            diffusion_steps: stepsCount,
+            length_adjust: lengthAdjust,
+            inference_cfg_rate: cfgRate,
+            f0_condition: false,
+            auto_f0_adjust: false,
+            segment_start_ms: startMs,
+            segment_end_ms: Math.max(startMs + 1000, endMs),
+          }
+        : {
+            engine: 'seedvc',
+            vocal_artifact_id: artifacts.vocals.id,
+            voice_model_id: seedModel,
+            reference_artifact_id: artifacts.reference!.id,
+            pitch_shift: pitchShift,
+            diffusion_steps: stepsCount,
+            length_adjust: lengthAdjust,
+            inference_cfg_rate: cfgRate,
+            f0_condition: seedModel === 'seedvc-base-f0',
+            auto_f0_adjust: autoF0,
+            segment_start_ms: startMs,
+            segment_end_ms: Math.max(startMs + 1000, endMs),
+          });
+      const done = await pollJobUntilDone(job.id, useRvc ? 'RVC 片段试听' : 'Seed-VC 片段试听');
       const prevId = String(done.metrics?.preview_artifact_id ?? '');
       if (prevId) {
         setArtifacts((prev) => ({
@@ -816,27 +844,45 @@ export const ProjectWorkbenchPage: React.FC = () => {
   };
 
   const handleFullConversion = async () => {
-    if (!project?.id || !artifacts.vocals || !artifacts.reference) return;
+    const useRvc = conversionEngine === 'rvc';
+    if (!project?.id || !artifacts.vocals || (!useRvc && !artifacts.reference)) return;
     stopPlayback();
     stopSnip();
     setErrorMsg('');
     setBusyAction('conversion');
     setJobProgress(5);
-    setJobMsg('正在执行 Seed-VC 整首人声变换…');
+    setJobMsg(useRvc ? '正在执行 RVC 整首人声变换…' : '正在执行 Seed-VC 整首人声变换…');
     try {
-      const job = await studioApi.startConversion(project.id, {
-        engine: 'seedvc',
-        vocal_artifact_id: artifacts.vocals.id,
-        voice_model_id: seedModel,
-        reference_artifact_id: artifacts.reference.id,
-        pitch_shift: pitchShift,
-        diffusion_steps: stepsCount,
-        length_adjust: lengthAdjust,
-        inference_cfg_rate: cfgRate,
-        f0_condition: seedModel === 'seedvc-base-f0',
-        auto_f0_adjust: autoF0,
-      });
-      await pollJobUntilDone(job.id, 'Seed-VC 整首人声变换');
+      const job = await studioApi.startConversion(project.id, useRvc
+        ? {
+            engine: 'rvc',
+            vocal_artifact_id: artifacts.vocals.id,
+            voice_model_id: rvcModel || null,
+            index_model_id: rvcIndexModel || null,
+            f0_method: rvcF0Method,
+            index_rate: rvcIndexRate,
+            protect: rvcProtect,
+            reference_artifact_id: null,
+            pitch_shift: pitchShift,
+            diffusion_steps: stepsCount,
+            length_adjust: lengthAdjust,
+            inference_cfg_rate: cfgRate,
+            f0_condition: false,
+            auto_f0_adjust: false,
+          }
+        : {
+            engine: 'seedvc',
+            vocal_artifact_id: artifacts.vocals.id,
+            voice_model_id: seedModel,
+            reference_artifact_id: artifacts.reference!.id,
+            pitch_shift: pitchShift,
+            diffusion_steps: stepsCount,
+            length_adjust: lengthAdjust,
+            inference_cfg_rate: cfgRate,
+            f0_condition: seedModel === 'seedvc-base-f0',
+            auto_f0_adjust: autoF0,
+          });
+      await pollJobUntilDone(job.id, useRvc ? 'RVC 整首人声变换' : 'Seed-VC 整首人声变换');
       const arts = await studioApi.listArtifacts(project.id);
       const latest: Partial<Record<Artifact['kind'], Artifact>> = {};
       for (const a of arts) latest[a.kind] = a;
@@ -931,6 +977,7 @@ export const ProjectWorkbenchPage: React.FC = () => {
 
   const uvrModels = models.filter((m) => m.engine === 'uvr5');
   const seedModels = models.filter((m) => m.engine === 'seedvc' && m.id !== 'seedvc-realtime');
+  const rvcModels = models.filter((m) => m.engine === 'rvc' && m.id !== 'rvc-base-assets');
   const anySolo = activeLanes.some((l) => tracks[l.key]?.solo);
   const audibleNames = activeLanes
     .filter((l) => (anySolo ? tracks[l.key]?.solo : !tracks[l.key]?.mute))
@@ -1394,13 +1441,32 @@ export const ProjectWorkbenchPage: React.FC = () => {
           {/* STEP 03 */}
           {step === 3 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12, flex: 1 }}>
-              <div>
-                <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>Seed-VC 目标参考音色与参数</h2>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
+                <div>
+                <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>
+                  {conversionEngine === 'rvc' ? 'RVC 目标音色与参数' : 'Seed-VC 目标参考音色与参数'}
+                </h2>
                 <p style={{ margin: '3px 0 0', fontSize: 12, color: 'var(--text-secondary)' }}>
-                  上传或一键复用音色库参考干声 → 点击上方时间轴选段试听 → 满意后执行整首变换
+                  {conversionEngine === 'rvc'
+                    ? '选择本地 .pth 音色模型 → 调整 F0、索引和保护参数 → 先试听片段再执行整首变换'
+                    : '上传或一键复用音色库参考干声 → 点击上方时间轴选段试听 → 满意后执行整首变换'}
                 </p>
+                </div>
+                <div className="seg" aria-label="变声引擎">
+                  {([['seedvc', 'Seed-VC'], ['rvc', 'RVC']] as const).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`seg-item ${conversionEngine === id ? 'active' : ''}`}
+                      onClick={() => setConversionEngine(id)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
+              {conversionEngine === 'seedvc' && (
               <div
                 className="studio-panel"
                 style={{
@@ -1465,6 +1531,7 @@ export const ProjectWorkbenchPage: React.FC = () => {
                   </div>
                 )}
               </div>
+              )}
 
               <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: 10 }}>
                 <div className="studio-panel" style={{ padding: '9px 12px' }}>
