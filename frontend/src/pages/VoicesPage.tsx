@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Pencil, Play, Plus, RefreshCw, Square, Star, Trash2, X } from 'lucide-react';
+import { FolderOpen, Pencil, Play, Plus, RefreshCw, Square, Star, Trash2, X } from 'lucide-react';
 import { studioApi } from '@/api/client';
+import type { ModelItem } from '@/types/api';
+import { useSettingsStore } from '@/stores/settingsStore';
+import { openFolderDesktop } from '@/utils/desktopBridge';
 import { ConfirmModal } from '@/components/ConfirmModal';
 
 const LS_VOICE_META = 'svs_voice_meta_v1';
@@ -22,7 +25,8 @@ interface VoiceMeta {
   pinned?: boolean;
 }
 
-interface VaultEntry {
+interface ReferenceVoiceEntry {
+  kind: 'reference';
   sig: string;
   artifactId: string;
   projectId: string;
@@ -41,6 +45,26 @@ interface VaultEntry {
   createdAt: string;
   downloadUrl: string;
 }
+
+interface RvcVoiceEntry {
+  kind: 'rvc';
+  sig: string;
+  modelId: string;
+  filename: string;
+  displayName: string;
+  tags: string[];
+  note: string;
+  coverIdx: number;
+  pinned: boolean;
+  status: ModelItem['status'];
+  sampleRate: string;
+  sizeMb: string;
+  indexModelId: string | null;
+  runtimeAvailable: boolean;
+  baseAssetsAvailable: boolean;
+}
+
+type VoiceEntry = ReferenceVoiceEntry | RvcVoiceEntry;
 
 function readMetaMap(): Record<string, VoiceMeta> {
   try {
@@ -72,19 +96,27 @@ function writeHiddenSet(s: Set<string>) {
 
 export const VoicesPage: React.FC = () => {
   const navigate = useNavigate();
-  const [items, setItems] = useState<VaultEntry[]>([]);
+  const { storagePaths, runtime } = useSettingsStore();
+
+  const [refItems, setRefItems] = useState<ReferenceVoiceEntry[]>([]);
+  const [rvcItems, setRvcItems] = useState<RvcVoiceEntry[]>([]);
+  const [rvcBaseReady, setRvcBaseReady] = useState(true);
   const [loading, setLoading] = useState(true);
+
+  const [category, setCategory] = useState<'all' | 'reference' | 'rvc'>('all');
+  const [onlyPinned, setOnlyPinned] = useState(false);
+  const [onlyShort, setOnlyShort] = useState(false);
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<'all' | 'pinned' | 'short'>('all');
   const [sortBy, setSortBy] = useState<'default' | 'duration' | 'name'>('default');
+
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [hiddenCount, setHiddenCount] = useState(() => readHiddenSet().size);
-  const [pendingDelete, setPendingDelete] = useState<VaultEntry | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<ReferenceVoiceEntry | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   // Create / Edit modal state
   const [modalMode, setModalMode] = useState<'create' | 'edit' | null>(null);
-  const [editingItem, setEditingItem] = useState<VaultEntry | null>(null);
+  const [editingItem, setEditingItem] = useState<VoiceEntry | null>(null);
   const [formFile, setFormFile] = useState<File | null>(null);
   const [formName, setFormName] = useState('');
   const [formTags, setFormTags] = useState('');
@@ -97,16 +129,23 @@ export const VoicesPage: React.FC = () => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const rvcModelDir = `${storagePaths?.model_root || runtime.model_root || 'models/downloads'}\\rvc`;
+
   const loadVault = useCallback(async () => {
     setLoading(true);
     try {
-      const { items: projects } = await studioApi.listProjects(1, 40);
+      const [{ items: projects }, catalogModels] = await Promise.all([
+        studioApi.listProjects(1, 40),
+        studioApi.listModelCatalog('rvc').catch(() => null),
+      ]);
+
       const metaMap = readMetaMap();
       const hidden = readHiddenSet();
       setHiddenCount(hidden.size);
-      const seen = new Set<string>();
-      const collected: VaultEntry[] = [];
 
+      // 1. Collect Reference dry-vocal voices
+      const seen = new Set<string>();
+      const collectedRefs: ReferenceVoiceEntry[] = [];
       await Promise.allSettled(
         projects.map(async (proj) => {
           const arts = await studioApi.listArtifacts(proj.id);
@@ -121,7 +160,8 @@ export const VoicesPage: React.FC = () => {
             const fallbackName = proj.name.startsWith('音色库 · ')
               ? proj.name.replace(/^音色库 · /, '').trim()
               : a.filename.replace(/\.[^.]+$/, '');
-            collected.push({
+            collectedRefs.push({
+              kind: 'reference',
               sig,
               artifactId: a.id,
               projectId: proj.id,
@@ -131,7 +171,7 @@ export const VoicesPage: React.FC = () => {
               tags: Array.isArray(meta.tags) ? meta.tags : [],
               promptText: meta.promptText || '',
               note: meta.note || '',
-              coverIdx: typeof meta.coverIdx === 'number' ? meta.coverIdx : collected.length % 3,
+              coverIdx: typeof meta.coverIdx === 'number' ? meta.coverIdx : collectedRefs.length % 3,
               pinned: Boolean(meta.pinned),
               standalone,
               durationSec: a.duration_ms ? Number((a.duration_ms / 1000).toFixed(1)) : 0,
@@ -143,9 +183,40 @@ export const VoicesPage: React.FC = () => {
           }
         }),
       );
-      setItems(collected);
+      setRefItems(collectedRefs);
+
+      // 2. Collect RVC .pth voice models
+      const rvcList = catalogModels ?? [];
+      const baseAsset = rvcList.find((m) => m.id === 'rvc-base-assets');
+      setRvcBaseReady(baseAsset ? baseAsset.status === 'ready' : true);
+
+      const collectedRvc: RvcVoiceEntry[] = rvcList
+        .filter((m) => m.id !== 'rvc-base-assets')
+        .map((m, idx) => {
+          const sig = `rvc:${m.id}`;
+          const meta = metaMap[sig] || {};
+          return {
+            kind: 'rvc',
+            sig,
+            modelId: m.id,
+            filename: m.files?.[0] || `${m.id}.pth`,
+            displayName: (meta.name || '').trim() || m.name,
+            tags: Array.isArray(meta.tags) ? meta.tags : [],
+            note: meta.note || '',
+            coverIdx: typeof meta.coverIdx === 'number' ? meta.coverIdx : (idx + 1) % 3,
+            pinned: Boolean(meta.pinned),
+            status: m.status,
+            sampleRate: m.sample_rate ? `${(m.sample_rate / 1000).toFixed(1)} kHz` : '自动',
+            sizeMb: m.size_bytes ? `${(m.size_bytes / 1024 / 1024).toFixed(1)} MB` : '--',
+            indexModelId: m.index_model_id ?? null,
+            runtimeAvailable: m.runtime_available !== false,
+            baseAssetsAvailable: m.base_assets_available !== false,
+          };
+        });
+      setRvcItems(collectedRvc);
     } catch {
-      setItems([]);
+      setRefItems([]);
+      setRvcItems([]);
     } finally {
       setLoading(false);
     }
@@ -158,7 +229,7 @@ export const VoicesPage: React.FC = () => {
     };
   }, [loadVault]);
 
-  const togglePlay = (v: VaultEntry) => {
+  const togglePlay = (v: ReferenceVoiceEntry) => {
     if (playingId === v.artifactId) {
       audioRef.current?.pause();
       setPlayingId(null);
@@ -172,11 +243,15 @@ export const VoicesPage: React.FC = () => {
     void audioRef.current.play().then(() => setPlayingId(v.artifactId)).catch(() => setPlayingId(null));
   };
 
-  const togglePin = (v: VaultEntry) => {
+  const togglePin = (entry: VoiceEntry) => {
     const map = readMetaMap();
-    map[v.sig] = { ...(map[v.sig] || {}), pinned: !v.pinned };
+    map[entry.sig] = { ...(map[entry.sig] || {}), pinned: !entry.pinned };
     writeMetaMap(map);
-    setItems((prev) => prev.map((x) => (x.sig === v.sig ? { ...x, pinned: !x.pinned } : x)));
+    if (entry.kind === 'reference') {
+      setRefItems((prev) => prev.map((x) => (x.sig === entry.sig ? { ...x, pinned: !x.pinned } : x)));
+    } else {
+      setRvcItems((prev) => prev.map((x) => (x.sig === entry.sig ? { ...x, pinned: !x.pinned } : x)));
+    }
   };
 
   const openCreateModal = () => {
@@ -187,17 +262,17 @@ export const VoicesPage: React.FC = () => {
     setFormTags('');
     setFormPrompt('');
     setFormNote('');
-    setFormCover(items.length % 3);
+    setFormCover(refItems.length % 3);
     setFormPinned(false);
   };
 
-  const openEditModal = (v: VaultEntry) => {
+  const openEditModal = (v: VoiceEntry) => {
     setModalMode('edit');
     setEditingItem(v);
     setFormFile(null);
     setFormName(v.displayName);
     setFormTags(v.tags.join(', '));
-    setFormPrompt(v.promptText);
+    setFormPrompt(v.kind === 'reference' ? v.promptText : '');
     setFormNote(v.note);
     setFormCover(v.coverIdx);
     setFormPinned(v.pinned);
@@ -236,27 +311,44 @@ export const VoicesPage: React.FC = () => {
           ...(map[editingItem.sig] || {}),
           name: cleanName,
           tags,
-          promptText: formPrompt.trim(),
+          promptText: editingItem.kind === 'reference' ? formPrompt.trim() : undefined,
           note: formNote.trim(),
           coverIdx: formCover,
           pinned: formPinned,
         };
         writeMetaMap(map);
-        setItems((prev) =>
-          prev.map((x) =>
-            x.sig === editingItem.sig
-              ? {
-                  ...x,
-                  displayName: cleanName,
-                  tags,
-                  promptText: formPrompt.trim(),
-                  note: formNote.trim(),
-                  coverIdx: formCover,
-                  pinned: formPinned,
-                }
-              : x,
-          ),
-        );
+        if (editingItem.kind === 'reference') {
+          setRefItems((prev) =>
+            prev.map((x) =>
+              x.sig === editingItem.sig
+                ? {
+                    ...x,
+                    displayName: cleanName,
+                    tags,
+                    promptText: formPrompt.trim(),
+                    note: formNote.trim(),
+                    coverIdx: formCover,
+                    pinned: formPinned,
+                  }
+                : x,
+            ),
+          );
+        } else {
+          setRvcItems((prev) =>
+            prev.map((x) =>
+              x.sig === editingItem.sig
+                ? {
+                    ...x,
+                    displayName: cleanName,
+                    tags,
+                    note: formNote.trim(),
+                    coverIdx: formCover,
+                    pinned: formPinned,
+                  }
+                : x,
+            ),
+          );
+        }
         setModalMode(null);
       }
     } finally {
@@ -283,31 +375,49 @@ export const VoicesPage: React.FC = () => {
     }
   };
 
-  const filtered = items
+  const allEntries: VoiceEntry[] =
+    category === 'reference'
+      ? refItems
+      : category === 'rvc'
+      ? rvcItems
+      : [...refItems, ...rvcItems];
+
+  const filtered = allEntries
     .filter((v) => {
-      if (filter === 'pinned' && !v.pinned) return false;
-      if (filter === 'short' && v.durationSec > 30) return false;
+      if (onlyPinned && !v.pinned) return false;
+      if (onlyShort && (v.kind !== 'reference' || v.durationSec > 30)) return false;
       const q = query.trim().toLowerCase();
       if (!q) return true;
-      return `${v.displayName} ${v.filename} ${v.tags.join(' ')} ${v.note} ${v.promptText}`
+      const extra = v.kind === 'reference' ? v.promptText : `${v.modelId} ${v.indexModelId ?? ''}`;
+      return `${v.displayName} ${v.filename} ${v.tags.join(' ')} ${v.note} ${extra}`
         .toLowerCase()
         .includes(q);
     })
     .sort((a, b) => {
-      if (sortBy === 'duration') return a.durationSec - b.durationSec;
       if (sortBy === 'name') return a.displayName.localeCompare(b.displayName, 'zh-CN');
+      if (sortBy === 'duration') {
+        const da = a.kind === 'reference' ? a.durationSec : 9999;
+        const db = b.kind === 'reference' ? b.durationSec : 9999;
+        return da - db;
+      }
       if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-      return (b.createdAt || '').localeCompare(a.createdAt || '');
+      if (a.kind !== b.kind) return a.kind === 'reference' ? -1 : 1;
+      if (a.kind === 'reference' && b.kind === 'reference') {
+        return (b.createdAt || '').localeCompare(a.createdAt || '');
+      }
+      return a.displayName.localeCompare(b.displayName, 'zh-CN');
     });
+
+  const totalCount = refItems.length + rvcItems.length;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
       <div className="sub-toolbar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
           <span style={{ fontSize: 13, fontWeight: 600 }}>音色库</span>
           <span className="slash-sep">/</span>
           <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-            显示 {filtered.length} / 共 {items.length} 个音色 · 全站通用（歌曲 / 实时 / 配音）
+            共 {totalCount} 个音色 · 参考干声 {refItems.length} 个（Seed-VC / 配音 / 实时）· RVC 模型 {rvcItems.length} 个
           </span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -325,52 +435,103 @@ export const VoicesPage: React.FC = () => {
               恢复已移除 ({hiddenCount})
             </button>
           )}
+          <button
+            type="button"
+            className="btn"
+            style={{ height: 28 }}
+            title="打开本地 RVC .pth/.index 音色目录"
+            onClick={() => void openFolderDesktop(rvcModelDir)}
+          >
+            <FolderOpen size={13} /> RVC 目录
+          </button>
           <button type="button" className="btn" style={{ height: 28 }} onClick={() => void loadVault()}>
             <RefreshCw size={13} /> 重新汇总
           </button>
           <button type="button" className="btn btn-primary" style={{ height: 28 }} onClick={openCreateModal}>
-            <Plus size={14} /> 新建音色
+            <Plus size={14} /> 新建参考音色
           </button>
         </div>
       </div>
 
+      {/* Category & Filter Bar */}
       <div className="filter-bar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 240, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 260, flexWrap: 'wrap' }}>
+          {/* Primary Category Segmented Switch */}
+          <div className="seg" role="tablist" aria-label="音色分类">
+            <button
+              type="button"
+              className={`seg-item ${category === 'all' ? 'active' : ''}`}
+              onClick={() => setCategory('all')}
+            >
+              全部 ({totalCount})
+            </button>
+            <button
+              type="button"
+              className={`seg-item ${category === 'reference' ? 'active' : ''}`}
+              onClick={() => setCategory('reference')}
+            >
+              参考干声 · 通用 ({refItems.length})
+            </button>
+            <button
+              type="button"
+              className={`seg-item ${category === 'rvc' ? 'active' : ''}`}
+              onClick={() => {
+                setCategory('rvc');
+                setOnlyShort(false);
+              }}
+            >
+              RVC 模型音色 ({rvcItems.length})
+            </button>
+          </div>
+
           <input
             className="field-input"
-            style={{ maxWidth: 280, height: 28 }}
-            placeholder="搜索名称、标签、原文件名、备注..."
+            style={{ maxWidth: 230, height: 28 }}
+            placeholder="搜索名称、标签、文件名..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
-          <div className="seg">
-            {(
-              [
-                ['all', '全部'],
-                ['pinned', '收藏置顶'],
-                ['short', '适合配音 ≤30s'],
-              ] as const
-            ).map(([k, lbl]) => (
-              <button
-                key={k}
-                type="button"
-                className={`seg-item ${filter === k ? 'active' : ''}`}
-                onClick={() => setFilter(k)}
-              >
-                {lbl}
-              </button>
-            ))}
-          </div>
+
+          <button
+            type="button"
+            className="chip"
+            style={{
+              height: 26,
+              cursor: 'pointer',
+              borderColor: onlyPinned ? 'var(--accent-amber)' : undefined,
+              color: onlyPinned ? 'var(--accent-amber)' : undefined,
+            }}
+            onClick={() => setOnlyPinned((v) => !v)}
+          >
+            ★ 收藏置顶
+          </button>
+
+          {category !== 'rvc' && (
+            <button
+              type="button"
+              className="chip"
+              style={{
+                height: 26,
+                cursor: 'pointer',
+                borderColor: onlyShort ? 'var(--accent-cyan)' : undefined,
+                color: onlyShort ? 'var(--accent-cyan)' : undefined,
+              }}
+              onClick={() => setOnlyShort((v) => !v)}
+            >
+              适合配音 ≤30s
+            </button>
+          )}
         </div>
+
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>排序</span>
           <select
             className="field-select"
-            style={{ width: 136, height: 28, fontSize: 11.5 }}
+            style={{ width: 132, height: 28, fontSize: 11.5 }}
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as 'default' | 'duration' | 'name')}
           >
-            <option value="default">收藏优先 · 最新</option>
+            <option value="default">收藏优先 · 分类</option>
             <option value="duration">时长由短到长</option>
             <option value="name">名称 A–Z</option>
           </select>
@@ -378,56 +539,200 @@ export const VoicesPage: React.FC = () => {
       </div>
 
       <div className="scroll-page">
-        {loading && items.length === 0 ? (
+        {loading && totalCount === 0 ? (
           <div className="studio-panel" style={{ padding: 32, textAlign: 'center', color: 'var(--text-secondary)' }}>
             正在扫描音色库…
           </div>
+        ) : category === 'rvc' && rvcItems.length === 0 ? (
+          <div
+            className="studio-panel"
+            style={{
+              padding: '40px 24px',
+              textAlign: 'center',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: 12,
+              maxWidth: 640,
+              margin: '24px auto',
+            }}
+          >
+            <div style={{ fontSize: 14.5, fontWeight: 600 }}>暂未检测到本地 RVC 模型音色（.pth）</div>
+            <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+              把你训练或收集的 RVC <span className="mono">.pth</span>（和可选的 <span className="mono">.index</span> 特征索引）放入目录：
+              <div className="mono selectable" style={{ marginTop: 6, color: 'var(--text-primary)' }}>
+                {rvcModelDir}
+              </div>
+              放好后点「重新汇总」，即可在这里管理名称/标签，并在歌曲工作台直接切换使用。
+            </div>
+            <div style={{ display: 'flex', gap: 8, marginTop: 4, flexWrap: 'wrap', justifyContent: 'center' }}>
+              <button type="button" className="btn btn-primary" onClick={() => void openFolderDesktop(rvcModelDir)}>
+                <FolderOpen size={13} /> 打开 RVC 目录
+              </button>
+              {!rvcBaseReady && (
+                <button type="button" className="btn" onClick={() => navigate('/models')}>
+                  前往模型管理下载 RVC 基础资源
+                </button>
+              )}
+              <button type="button" className="btn" onClick={() => void loadVault()}>
+                <RefreshCw size={13} /> 重新汇总
+              </button>
+            </div>
+          </div>
         ) : filtered.length === 0 ? (
           <div className="studio-panel" style={{ padding: 32, textAlign: 'center', color: 'var(--text-secondary)' }}>
-            {items.length === 0 ? '暂无参考音色 — 点击右上角「新建音色」上传干声即可开始管理。' : '没有匹配当前筛选条件的音色。'}
+            {totalCount === 0
+              ? '暂无音色 — 点击右上角「新建参考音色」上传干声，或往 RVC 目录放入 .pth 模型即可开始管理。'
+              : '没有匹配当前分类与筛选条件的音色。'}
           </div>
         ) : (
           <div className="vault-grid">
-            {filtered.map((v) => {
-              const playing = playingId === v.artifactId;
+            {filtered.map((entry) => {
+              if (entry.kind === 'reference') {
+                const playing = playingId === entry.artifactId;
+                return (
+                  <article key={entry.sig} className="vault-card">
+                    <div style={{ position: 'relative', height: 132, background: 'var(--bg-well)', overflow: 'hidden' }}>
+                      <img
+                        src={VOICE_COVERS[entry.coverIdx % VOICE_COVERS.length]}
+                        alt=""
+                        style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                      />
+                      <span
+                        className="chip mono"
+                        style={{ position: 'absolute', top: 9, left: 9, background: 'rgba(10,10,12,0.82)', color: 'var(--accent-cyan)' }}
+                      >
+                        参考干声 · {entry.durationSec} 秒{entry.durationSec > 30 ? ' · 偏长' : ''}
+                      </span>
+                      <div style={{ position: 'absolute', top: 9, right: 9, display: 'flex', gap: 5 }}>
+                        <button
+                          type="button"
+                          className={`vault-icon-btn ${entry.pinned ? 'pinned' : ''}`}
+                          title={entry.pinned ? '取消置顶' : '收藏置顶'}
+                          onClick={() => togglePin(entry)}
+                        >
+                          <Star size={12} fill={entry.pinned ? 'currentColor' : 'none'} />
+                        </button>
+                        <button
+                          type="button"
+                          className="vault-icon-btn"
+                          title="编辑名称 / 标签 / 参考原文"
+                          onClick={() => openEditModal(entry)}
+                        >
+                          <Pencil size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="vault-icon-btn danger"
+                          title={entry.standalone ? '彻底删除该音色' : '从音色库移除'}
+                          onClick={() => setPendingDelete(entry)}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div style={{ padding: '12px 13px', display: 'flex', flexDirection: 'column', gap: 8, flex: 1 }}>
+                      <div>
+                        <div
+                          style={{
+                            fontSize: 13.5,
+                            fontWeight: 600,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                          title={`${entry.displayName}（原文件：${entry.filename}）`}
+                        >
+                          {entry.displayName}
+                        </div>
+                        <div
+                          className="mono"
+                          style={{
+                            fontSize: 10.5,
+                            color: 'var(--text-muted)',
+                            marginTop: 2,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {entry.sampleRate} · {entry.sizeKb} KB · {entry.note || entry.filename}
+                        </div>
+                      </div>
+
+                      {(entry.tags.length > 0 || entry.promptText) && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                          {entry.tags.slice(0, 4).map((tg) => (
+                            <span key={tg} className="chip" style={{ fontSize: 10.5 }}>
+                              {tg}
+                            </span>
+                          ))}
+                          {entry.promptText && (
+                            <span className="chip" style={{ fontSize: 10.5, color: 'var(--accent-amber)' }}>
+                              已配原文
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      <div style={{ display: 'flex', gap: 6, marginTop: 'auto', paddingTop: 4 }}>
+                        <button type="button" className="btn" onClick={() => togglePlay(entry)}>
+                          {playing ? <Square size={12} /> : <Play size={12} />} {playing ? '停止' : '试听'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          style={{ flex: 1 }}
+                          onClick={() => navigate('/projects')}
+                        >
+                          歌曲
+                        </button>
+                        <button type="button" className="btn" onClick={() => navigate('/dubbing')}>
+                          配音
+                        </button>
+                        <button type="button" className="btn" onClick={() => navigate('/realtime')}>
+                          实时
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                );
+              }
+
+              // RVC Model Voice Card
+              const ready = entry.status === 'ready';
               return (
-                <article key={v.sig} className="vault-card">
+                <article key={entry.sig} className="vault-card">
                   <div style={{ position: 'relative', height: 132, background: 'var(--bg-well)', overflow: 'hidden' }}>
                     <img
-                      src={VOICE_COVERS[v.coverIdx % VOICE_COVERS.length]}
+                      src={VOICE_COVERS[entry.coverIdx % VOICE_COVERS.length]}
                       alt=""
                       style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                     />
                     <span
                       className="chip mono"
-                      style={{ position: 'absolute', top: 9, left: 9, background: 'rgba(10,10,12,0.82)' }}
+                      style={{ position: 'absolute', top: 9, left: 9, background: 'rgba(10,10,12,0.82)', color: 'var(--accent-emerald)' }}
                     >
-                      {v.durationSec} 秒{v.durationSec > 30 ? ' · 偏长' : ''}
+                      <span className={`status-dot ${ready ? 'green' : ''}`} />
+                      RVC 模型{ready ? '' : ' · 待就绪'}
                     </span>
                     <div style={{ position: 'absolute', top: 9, right: 9, display: 'flex', gap: 5 }}>
                       <button
                         type="button"
-                        className={`vault-icon-btn ${v.pinned ? 'pinned' : ''}`}
-                        title={v.pinned ? '取消置顶' : '收藏置顶'}
-                        onClick={() => togglePin(v)}
+                        className={`vault-icon-btn ${entry.pinned ? 'pinned' : ''}`}
+                        title={entry.pinned ? '取消置顶' : '收藏置顶'}
+                        onClick={() => togglePin(entry)}
                       >
-                        <Star size={12} fill={v.pinned ? 'currentColor' : 'none'} />
+                        <Star size={12} fill={entry.pinned ? 'currentColor' : 'none'} />
                       </button>
                       <button
                         type="button"
                         className="vault-icon-btn"
-                        title="编辑名称 / 标签 / 参考原文"
-                        onClick={() => openEditModal(v)}
+                        title="编辑名称 / 标签 / 备注"
+                        onClick={() => openEditModal(entry)}
                       >
                         <Pencil size={12} />
-                      </button>
-                      <button
-                        type="button"
-                        className="vault-icon-btn danger"
-                        title={v.standalone ? '彻底删除该音色' : '从音色库移除'}
-                        onClick={() => setPendingDelete(v)}
-                      >
-                        <Trash2 size={12} />
                       </button>
                     </div>
                   </div>
@@ -442,9 +747,9 @@ export const VoicesPage: React.FC = () => {
                           textOverflow: 'ellipsis',
                           whiteSpace: 'nowrap',
                         }}
-                        title={`${v.displayName}（原文件：${v.filename}）`}
+                        title={`${entry.displayName}（模型文件：${entry.filename}）`}
                       >
-                        {v.displayName}
+                        {entry.displayName}
                       </div>
                       <div
                         className="mono"
@@ -457,42 +762,43 @@ export const VoicesPage: React.FC = () => {
                           whiteSpace: 'nowrap',
                         }}
                       >
-                        {v.sampleRate} · {v.sizeKb} KB · {v.note || v.filename}
+                        {entry.sampleRate} · {entry.sizeMb} · {entry.note || entry.filename}
                       </div>
                     </div>
 
-                    {(v.tags.length > 0 || v.promptText) && (
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-                        {v.tags.slice(0, 4).map((tg) => (
-                          <span key={tg} className="chip" style={{ fontSize: 10.5 }}>
-                            {tg}
-                          </span>
-                        ))}
-                        {v.promptText && (
-                          <span className="chip" style={{ fontSize: 10.5, color: 'var(--accent-amber)' }}>
-                            已配原文
-                          </span>
-                        )}
-                      </div>
-                    )}
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                      <span
+                        className="chip"
+                        style={{
+                          fontSize: 10.5,
+                          color: entry.indexModelId ? 'var(--accent-violet)' : 'var(--text-muted)',
+                        }}
+                      >
+                        {entry.indexModelId ? '含 .index 索引' : '无 .index 索引'}
+                      </span>
+                      {entry.tags.slice(0, 3).map((tg) => (
+                        <span key={tg} className="chip" style={{ fontSize: 10.5 }}>
+                          {tg}
+                        </span>
+                      ))}
+                    </div>
 
                     <div style={{ display: 'flex', gap: 6, marginTop: 'auto', paddingTop: 4 }}>
-                      <button type="button" className="btn" onClick={() => togglePlay(v)}>
-                        {playing ? <Square size={12} /> : <Play size={12} />} {playing ? '停止' : '试听'}
-                      </button>
                       <button
                         type="button"
                         className="btn btn-primary"
                         style={{ flex: 1 }}
                         onClick={() => navigate('/projects')}
                       >
-                        歌曲
+                        用于歌曲（RVC）
                       </button>
-                      <button type="button" className="btn" onClick={() => navigate('/dubbing')}>
-                        配音
-                      </button>
-                      <button type="button" className="btn" onClick={() => navigate('/realtime')}>
-                        实时
+                      <button
+                        type="button"
+                        className="btn"
+                        title="打开 RVC 模型目录"
+                        onClick={() => void openFolderDesktop(rvcModelDir)}
+                      >
+                        <FolderOpen size={12} />
                       </button>
                     </div>
                   </div>
@@ -514,7 +820,11 @@ export const VoicesPage: React.FC = () => {
           <div className="crop-dialog" style={{ width: 'min(520px, 100%)' }} role="dialog" aria-modal="true">
             <div className="crop-header">
               <div style={{ fontSize: 14, fontWeight: 600 }}>
-                {modalMode === 'create' ? '新建参考音色' : '编辑音色信息'}
+                {modalMode === 'create'
+                  ? '新建参考音色'
+                  : editingItem?.kind === 'rvc'
+                  ? '编辑 RVC 模型音色信息'
+                  : '编辑参考音色信息'}
               </div>
               <button
                 type="button"
@@ -578,7 +888,7 @@ export const VoicesPage: React.FC = () => {
                   className="field-input"
                   value={formTags}
                   onChange={(e) => setFormTags(e.target.value)}
-                  placeholder="例如：女声, 御姐, 旁白"
+                  placeholder="例如：女声, 御姐, 唱歌"
                 />
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 6 }}>
                   {PRESET_TAGS.map((tg) => {
@@ -609,17 +919,19 @@ export const VoicesPage: React.FC = () => {
                 </div>
               </div>
 
-              <div>
-                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginBottom: 5 }}>
-                  参考音频原文（选填，用于文本配音零样本克隆）
+              {(modalMode === 'create' || editingItem?.kind === 'reference') && (
+                <div>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginBottom: 5 }}>
+                    参考音频原文（选填，用于文本配音零样本克隆）
+                  </div>
+                  <input
+                    className="field-input"
+                    value={formPrompt}
+                    onChange={(e) => setFormPrompt(e.target.value)}
+                    placeholder="填写参考干声中的台词原文..."
+                  />
                 </div>
-                <input
-                  className="field-input"
-                  value={formPrompt}
-                  onChange={(e) => setFormPrompt(e.target.value)}
-                  placeholder="填写参考干声中的台词原文..."
-                />
-              </div>
+              )}
 
               <div>
                 <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginBottom: 5 }}>备注说明</div>
