@@ -26,6 +26,7 @@ import type {
 } from '@/types/api';
 import { RotaryKnob } from '@/components/RotaryKnob';
 import { VuMeter } from '@/components/VuMeter';
+import { ModelImportModal } from '@/components/ModelImportModal';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { openFolderDesktop } from '@/utils/desktopBridge';
 
@@ -211,6 +212,7 @@ export const ProjectWorkbenchPage: React.FC = () => {
   const [rvcIndexRate, setRvcIndexRate] = useState(0.75);
   const [rvcProtect, setRvcProtect] = useState(0.33);
   const [catalogModels, setCatalogModels] = useState<ModelItem[]>([]);
+  const [showRvcImport, setShowRvcImport] = useState(false);
   const [stepsCount, setStepsCount] = useState(30);
   const [pitchShift, setPitchShift] = useState(0);
   const [lengthAdjust, setLengthAdjust] = useState(1.0);
@@ -1592,11 +1594,19 @@ export const ProjectWorkbenchPage: React.FC = () => {
                     )}
                     <button
                       type="button"
+                      className="btn btn-primary"
+                      style={{ height: 24, padding: '0 9px', fontSize: 11.5 }}
+                      onClick={() => setShowRvcImport(true)}
+                    >
+                      <Upload size={12} /> 导入 .pth / .zip
+                    </button>
+                    <button
+                      type="button"
                       className="btn"
                       style={{ height: 24, padding: '0 9px', fontSize: 11.5 }}
                       onClick={() => void openFolderDesktop(rvcModelDir)}
                     >
-                      <FolderOpen size={12} /> 打开 RVC 目录
+                      <FolderOpen size={12} /> 打开目录
                     </button>
                   </div>
                 </div>
@@ -2187,6 +2197,19 @@ export const ProjectWorkbenchPage: React.FC = () => {
           </span>
         </div>
       </footer>
+
+      <ModelImportModal
+        open={showRvcImport}
+        defaultEngine="rvc"
+        lockEngine
+        onClose={() => setShowRvcImport(false)}
+        onImported={async ({ model }) => {
+          const [m, cat] = await Promise.all([studioApi.listModels(), studioApi.listModelCatalog()]);
+          if (m) setModels(m);
+          if (cat) setCatalogModels(cat);
+          if (model?.id) setRvcModel(model.id);
+        }}
+      />
     </div>
   );
 };

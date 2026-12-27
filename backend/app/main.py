@@ -3,13 +3,16 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 import subprocess
+import tempfile
 import threading
+import zipfile
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -579,6 +582,152 @@ def get_model_download(job_id: str) -> dict:
     if not job:
         raise HTTPException(status_code=404, detail="模型下载任务不存在")
     return job
+
+
+def _safe_filename(raw_name: str | None, fallback: str) -> str:
+    clean = Path(raw_name or fallback).name.strip()
+    clean = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", clean)
+    return clean or fallback
+
+
+def _safe_slug(raw: str) -> str:
+    slug = re.sub(r'[<>:"/\\|?*\x00-\x1f\s]+', "_", raw.strip()).strip("._")
+    if not slug or slug.lower() == "base_model":
+        slug = "custom_rvc_voice"
+    return slug[:80]
+
+
+async def _write_upload_atomic(upload: UploadFile, destination: Path) -> Path:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temp_path = destination.with_name(destination.name + ".part")
+    try:
+        with temp_path.open("wb") as out:
+            while chunk := await upload.read(1024 * 1024):
+                out.write(chunk)
+        temp_path.replace(destination)
+        return destination
+    finally:
+        if temp_path.exists():
+            temp_path.unlink(missing_ok=True)
+
+
+@app.post("/api/v1/models/import", status_code=201)
+async def import_local_model(
+    engine: Annotated[str, Form()] = "rvc",
+    name: Annotated[str | None, Form()] = None,
+    model_file: Annotated[UploadFile, File(...)] = ...,
+    aux_file: Annotated[UploadFile | None, File()] = None,
+) -> dict:
+    normalized_engine = engine.strip().lower()
+    raw_model_name = _safe_filename(model_file.filename, "model.bin")
+    suffix = Path(raw_model_name).suffix.lower()
+
+    if normalized_engine == "rvc":
+        if suffix not in {".pth", ".zip"}:
+            raise HTTPException(status_code=400, detail="RVC 模型导入仅支持 .pth 权重文件或包含 .pth/.index 的 .zip 压缩包")
+
+        folder_name = _safe_slug(name or Path(raw_model_name).stem)
+        target_dir = (rvc_engine.model_root / folder_name).resolve()
+        if not target_dir.is_relative_to(rvc_engine.model_root) or target_dir == rvc_engine.base_model_root:
+            raise HTTPException(status_code=400, detail="非法的 RVC 模型目录名")
+        target_dir.mkdir(parents=True, exist_ok=True)
+
+        saved_pth: Path | None = None
+        if suffix == ".zip":
+            with tempfile.TemporaryDirectory() as tmpdir:
+                zip_path = Path(tmpdir) / raw_model_name
+                await _write_upload_atomic(model_file, zip_path)
+                try:
+                    with zipfile.ZipFile(zip_path, "r") as zf:
+                        members = [
+                            info
+                            for info in zf.infolist()
+                            if not info.is_dir()
+                            and not any(p.startswith(".") or p == "__MACOSX" for p in Path(info.filename).parts)
+                        ]
+                        pth_members = [m for m in members if Path(m.filename).suffix.lower() == ".pth"]
+                        idx_members = [m for m in members if Path(m.filename).suffix.lower() == ".index"]
+                        if not pth_members:
+                            raise HTTPException(status_code=400, detail="ZIP 压缩包内未找到 .pth 模型文件")
+                        chosen_pth = pth_members[0]
+                        pth_out = target_dir / _safe_filename(Path(chosen_pth.filename).name, f"{folder_name}.pth")
+                        with zf.open(chosen_pth, "r") as src, pth_out.open("wb") as dst:
+                            shutil.copyfileobj(src, dst, length=1024 * 1024)
+                        saved_pth = pth_out
+                        if idx_members:
+                            chosen_idx = idx_members[0]
+                            idx_out = target_dir / _safe_filename(Path(chosen_idx.filename).name, f"{folder_name}.index")
+                            with zf.open(chosen_idx, "r") as src, idx_out.open("wb") as dst:
+                                shutil.copyfileobj(src, dst, length=1024 * 1024)
+                except zipfile.BadZipFile as exc:
+                    raise HTTPException(status_code=400, detail="上传的 ZIP 文件已损坏或格式无效") from exc
+        else:
+            saved_pth = await _write_upload_atomic(model_file, target_dir / raw_model_name)
+
+        if aux_file and aux_file.filename:
+            aux_name = _safe_filename(aux_file.filename, "added.index")
+            if Path(aux_name).suffix.lower() != ".index":
+                raise HTTPException(status_code=400, detail="RVC 附加文件仅支持 .index 索引文件")
+            await _write_upload_atomic(aux_file, target_dir / aux_name)
+
+        catalog = rvc_engine.catalog_models()
+        expected_rel = saved_pth.relative_to(rvc_engine.model_root).as_posix() if saved_pth else ""
+        matched = next((m for m in catalog if expected_rel in (m.get("files") or [])), None)
+        return {
+            "engine": "rvc",
+            "model": matched,
+            "items": catalog,
+        }
+
+    if normalized_engine == "uvr5":
+        if suffix not in {".onnx", ".ckpt"}:
+            raise HTTPException(status_code=400, detail="UVR5 模型导入仅支持 .onnx 或 .ckpt 权重文件")
+        saved_path = await _write_upload_atomic(model_file, separation_engine.model_dir / raw_model_name)
+        if aux_file and aux_file.filename:
+            aux_name = _safe_filename(aux_file.filename, f"{saved_path.stem}.yaml")
+            if Path(aux_name).suffix.lower() not in {".yaml", ".yml"}:
+                raise HTTPException(status_code=400, detail="UVR5 配置文件仅支持 .yaml / .yml")
+            # Keep .ckpt and .yaml stem aligned for audio-separator discovery
+            target_yaml_name = f"{saved_path.stem}.yaml" if suffix == ".ckpt" else aux_name
+            await _write_upload_atomic(aux_file, separation_engine.model_dir / target_yaml_name)
+        elif suffix == ".ckpt" and not saved_path.with_suffix(".yaml").is_file():
+            raise HTTPException(status_code=400, detail="导入 .ckpt 格式的 UVR5 模型时，请同时选择配套的 .yaml 配置文件")
+
+        catalog = separation_engine.catalog_models()
+        matched = next((m for m in catalog if raw_model_name in (m.get("files") or [])), None)
+        return {
+            "engine": "uvr5",
+            "model": matched,
+            "items": catalog,
+        }
+
+    raise HTTPException(status_code=400, detail=f"暂不支持在线导入引擎类型：{engine}")
+
+
+@app.delete("/api/v1/models/rvc/{model_id}", status_code=204)
+def delete_rvc_model(model_id: str) -> Response:
+    if model_id == rvc_engine.BASE_MODEL_ID:
+        raise HTTPException(status_code=400, detail="基础推理资源不可在此删除")
+    try:
+        _, model_path, index_path = rvc_engine.resolve_model(model_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    model_path = model_path.resolve()
+    if not model_path.is_relative_to(rvc_engine.model_root) or model_path.is_relative_to(rvc_engine.base_model_root):
+        raise HTTPException(status_code=400, detail="目标模型不在允许删除的 RVC 目录中")
+
+    parent_dir = model_path.parent
+    model_path.unlink(missing_ok=True)
+    if index_path and index_path.is_file() and index_path.resolve().is_relative_to(rvc_engine.model_root):
+        index_path.unlink(missing_ok=True)
+    if parent_dir != rvc_engine.model_root and parent_dir.is_dir():
+        try:
+            if not any(parent_dir.iterdir()):
+                parent_dir.rmdir()
+        except OSError:
+            pass
+    return Response(status_code=204)
 
 
 @app.get("/api/v1/mix/presets")

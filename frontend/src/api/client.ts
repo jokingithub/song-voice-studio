@@ -169,6 +169,38 @@ export class StudioApiClient {
     return res.json();
   }
 
+  async importLocalModel(payload: {
+    engine: 'rvc' | 'uvr5';
+    name?: string;
+    modelFile: File;
+    auxFile?: File | null;
+  }): Promise<{ engine: string; model: ModelItem | null; items: ModelItem[] }> {
+    const form = new FormData();
+    form.append('engine', payload.engine);
+    if (payload.name && payload.name.trim()) {
+      form.append('name', payload.name.trim());
+    }
+    form.append('model_file', payload.modelFile);
+    if (payload.auxFile) {
+      form.append('aux_file', payload.auxFile);
+    }
+    const res = await fetch(`${this.baseUrl}/api/v1/models/import`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: form,
+    });
+    if (!res.ok) throw await this.extractError(res, '导入本地模型失败');
+    return res.json();
+  }
+
+  async deleteRvcModel(modelId: string): Promise<void> {
+    const res = await fetch(`${this.baseUrl}/api/v1/models/rvc/${encodeURIComponent(modelId)}`, {
+      method: 'DELETE',
+      headers: this.headers(),
+    });
+    if (!res.ok && res.status !== 204) throw await this.extractError(res, '删除 RVC 模型失败');
+  }
+
   async getRealtimeCapabilities(): Promise<RealtimeCapabilities> {
     const res = await fetch(this.baseUrl + '/api/v1/realtime/capabilities', {
       headers: this.headers(),

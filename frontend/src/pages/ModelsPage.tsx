@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Download, FolderOpen, RefreshCw } from 'lucide-react';
+import { Download, FolderOpen, RefreshCw, Upload } from 'lucide-react';
 import { useModelStore } from '@/stores/modelStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { openFolderDesktop } from '@/utils/desktopBridge';
+import { ModelImportModal } from '@/components/ModelImportModal';
 
 function formatBytesHuman(bytes?: number | null): string {
   if (!bytes || bytes <= 0) return '--';
@@ -26,6 +27,7 @@ export const ModelsPage: React.FC = () => {
   const rvcModelDir = `${storagePaths?.model_root || runtime.model_root || 'models/downloads'}\\rvc`;
   const [filter, setFilter] = useState<'all' | 'ready' | 'downloadable'>('all');
   const [refreshing, setRefreshing] = useState(false);
+  const [showImport, setShowImport] = useState(false);
 
   useEffect(() => {
     void refreshModels();
@@ -83,6 +85,14 @@ export const ModelsPage: React.FC = () => {
               待下载 ({dlCount})
             </button>
           </div>
+          <button
+            type="button"
+            className="btn btn-primary"
+            style={{ height: 28 }}
+            onClick={() => setShowImport(true)}
+          >
+            <Upload size={13} /> 导入本地模型
+          </button>
           <button
             type="button"
             className="btn"
@@ -268,6 +278,14 @@ export const ModelsPage: React.FC = () => {
           )}
         </div>
       </div>
+      <ModelImportModal
+        open={showImport}
+        defaultEngine="rvc"
+        onClose={() => setShowImport(false)}
+        onImported={async () => {
+          await handleReload();
+        }}
+      />
     </div>
   );
 };

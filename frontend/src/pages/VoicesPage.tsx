@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FolderOpen, Pencil, Play, Plus, RefreshCw, Square, Star, Trash2, X } from 'lucide-react';
+import { FolderOpen, Pencil, Play, Plus, RefreshCw, Square, Star, Trash2, Upload, X } from 'lucide-react';
 import { studioApi } from '@/api/client';
 import type { ModelItem } from '@/types/api';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { openFolderDesktop } from '@/utils/desktopBridge';
 import { ConfirmModal } from '@/components/ConfirmModal';
+import { ModelImportModal } from '@/components/ModelImportModal';
 
 const LS_VOICE_META = 'svs_voice_meta_v1';
 const LS_VOICE_HIDDEN = 'svs_voice_hidden_v1';
@@ -111,8 +112,9 @@ export const VoicesPage: React.FC = () => {
 
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [hiddenCount, setHiddenCount] = useState(() => readHiddenSet().size);
-  const [pendingDelete, setPendingDelete] = useState<ReferenceVoiceEntry | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<VoiceEntry | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [showRvcImport, setShowRvcImport] = useState(false);
 
   // Create / Edit modal state
   const [modalMode, setModalMode] = useState<'create' | 'edit' | null>(null);
@@ -360,7 +362,9 @@ export const VoicesPage: React.FC = () => {
     if (!pendingDelete) return;
     setDeleting(true);
     try {
-      if (pendingDelete.standalone) {
+      if (pendingDelete.kind === 'rvc') {
+        await studioApi.deleteRvcModel(pendingDelete.modelId);
+      } else if (pendingDelete.standalone) {
         await studioApi.deleteProject(pendingDelete.projectId);
       } else {
         const hidden = readHiddenSet();
@@ -439,10 +443,9 @@ export const VoicesPage: React.FC = () => {
             type="button"
             className="btn"
             style={{ height: 28 }}
-            title="打开本地 RVC .pth/.index 音色目录"
-            onClick={() => void openFolderDesktop(rvcModelDir)}
+            onClick={() => setShowRvcImport(true)}
           >
-            <FolderOpen size={13} /> RVC 目录
+            <Upload size={13} /> 导入 RVC 模型
           </button>
           <button type="button" className="btn" style={{ height: 28 }} onClick={() => void loadVault()}>
             <RefreshCw size={13} /> 重新汇总
@@ -566,7 +569,10 @@ export const VoicesPage: React.FC = () => {
               放好后点「重新汇总」，即可在这里管理名称/标签，并在歌曲工作台直接切换使用。
             </div>
             <div style={{ display: 'flex', gap: 8, marginTop: 4, flexWrap: 'wrap', justifyContent: 'center' }}>
-              <button type="button" className="btn btn-primary" onClick={() => void openFolderDesktop(rvcModelDir)}>
+              <button type="button" className="btn btn-primary" onClick={() => setShowRvcImport(true)}>
+                <Upload size={13} /> 直接导入 RVC 模型（.pth / .zip）
+              </button>
+              <button type="button" className="btn" onClick={() => void openFolderDesktop(rvcModelDir)}>
                 <FolderOpen size={13} /> 打开 RVC 目录
               </button>
               {!rvcBaseReady && (
@@ -574,9 +580,6 @@ export const VoicesPage: React.FC = () => {
                   前往模型管理下载 RVC 基础资源
                 </button>
               )}
-              <button type="button" className="btn" onClick={() => void loadVault()}>
-                <RefreshCw size={13} /> 重新汇总
-              </button>
             </div>
           </div>
         ) : filtered.length === 0 ? (
@@ -733,6 +736,14 @@ export const VoicesPage: React.FC = () => {
                         onClick={() => openEditModal(entry)}
                       >
                         <Pencil size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        className="vault-icon-btn danger"
+                        title="彻底删除该 RVC 模型文件"
+                        onClick={() => setPendingDelete(entry)}
+                      >
+                        <Trash2 size={12} />
                       </button>
                     </div>
                   </div>
@@ -989,20 +1000,46 @@ export const VoicesPage: React.FC = () => {
         </div>
       )}
 
+      <ModelImportModal
+        open={showRvcImport}
+        defaultEngine="rvc"
+        lockEngine
+        onClose={() => setShowRvcImport(false)}
+        onImported={async ({ model, displayName }) => {
+          if (model?.id && displayName) {
+            const map = readMetaMap();
+            map[`rvc:${model.id}`] = { ...(map[`rvc:${model.id}`] || {}), name: displayName };
+            writeMetaMap(map);
+          }
+          setCategory('rvc');
+          await loadVault();
+        }}
+      />
+
       <ConfirmModal
         open={Boolean(pendingDelete)}
-        title={pendingDelete?.standalone ? '彻底删除音色' : '从音色库移除'}
+        title={
+          pendingDelete?.kind === 'rvc'
+            ? '删除 RVC 模型音色'
+            : pendingDelete?.standalone
+            ? '彻底删除音色'
+            : '从音色库移除'
+        }
         message={
-          pendingDelete?.standalone
+          pendingDelete?.kind === 'rvc'
+            ? `确定删除 RVC 模型「${pendingDelete.displayName}」及其 .pth/.index 文件吗？`
+            : pendingDelete?.standalone
             ? `确定要删除音色「${pendingDelete.displayName}」及其音频文件吗？`
             : `确定要从音色库移除「${pendingDelete?.displayName ?? ''}」吗？`
         }
         detail={
-          pendingDelete?.standalone
+          pendingDelete?.kind === 'rvc'
+            ? '将从本地 models/downloads/rvc 目录删除对应的权重和索引文件，无法撤销。'
+            : pendingDelete?.standalone
             ? '此操作会同时删除本地独立音色记录与对应音频文件，无法撤销。'
             : '原工程内的音频文件不会被删除，随时可在右上角「恢复已移除」找回。'
         }
-        confirmLabel={pendingDelete?.standalone ? '彻底删除' : '确认移除'}
+        confirmLabel={pendingDelete?.kind === 'rvc' || pendingDelete?.standalone ? '彻底删除' : '确认移除'}
         danger
         busy={deleting}
         onCancel={() => setPendingDelete(null)}
