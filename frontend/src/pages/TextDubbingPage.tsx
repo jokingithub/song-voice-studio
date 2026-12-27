@@ -221,9 +221,9 @@ export const TextDubbingPage: React.FC = () => {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: 'calc(100vh - 96px)', border: '1px solid var(--border-subtle)', borderRadius: 10, overflow: 'hidden', background: '#0c0d10' }}>
-      {/* Clean 42px Studio Sub-Toolbar */}
-      <div style={{ height: 42, padding: '0 16px', borderBottom: '1px solid var(--border-subtle)', background: '#111317', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden', background: 'var(--bg-void)' }}>
+      {/* Clean 40px Studio Sub-Toolbar */}
+      <div className="sub-toolbar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <span style={{ fontSize: 13.5, fontWeight: 600 }}>文本配音</span>
           <span style={{ color: 'var(--text-muted)' }}>/</span>

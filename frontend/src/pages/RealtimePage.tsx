@@ -404,69 +404,31 @@ export const RealtimePage: React.FC = () => {
   const overloaded = enabled && inferMs > blockTime;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 18, maxWidth: 1280, margin: '0 auto' }}>
-      {/* Hardware Console Hero */}
-      <section
-        className="studio-panel"
-        style={{
-          position: 'relative',
-          overflow: 'hidden',
-          padding: '24px 26px',
-          minHeight: 170,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-        }}
-      >
-        <img
-          src="/assets/realtime-mic-console.jpg"
-          alt="Realtime Mic Console"
-          style={{
-            position: 'absolute',
-            inset: 0,
-            width: '100%',
-            height: '100%',
-            objectFit: 'cover',
-            opacity: 0.44,
-            pointerEvents: 'none',
-          }}
-        />
-        <div
-          style={{
-            position: 'absolute',
-            inset: 0,
-            background: 'linear-gradient(90deg, rgba(9,11,16,0.96) 0%, rgba(9,11,16,0.78) 55%, rgba(9,11,16,0.22) 100%)',
-          }}
-        />
-        <div style={{ position: 'relative', zIndex: 1 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-            <Radio size={15} color="#38bdf8" />
-            <span style={{ fontSize: 11.5, color: '#7dd3fc' }}>
-              低延迟实时麦克风引擎
-            </span>
-          </div>
-          <h1 style={{ margin: 0, fontSize: 24 }}>麦克风实时变声控制台</h1>
-          <p style={{ margin: '6px 0 0', fontSize: 13, color: 'var(--text-secondary)' }}>
-            独立实时音频管线，不占用歌曲离线项目状态；支持 VB-Cable / VoiceMeeter 虚拟麦克风路由。
-          </p>
+    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+      {/* Clean 40px Studio Sub-Toolbar */}
+      <div className="sub-toolbar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+          <span style={{ fontSize: 13, fontWeight: 600 }}>实时变声</span>
+          <span className="slash-sep">/</span>
+          <span className="mono" style={{ fontSize: 11, color: enabled ? 'var(--accent-emerald)' : 'var(--text-muted)' }}>
+            <Radio size={12} style={{ verticalAlign: -2, marginRight: 5 }} />
+            {statusText}
+          </span>
         </div>
 
         <button
-          className={enabled ? 'btn' : 'btn btn-primary'}
+          type="button"
+          className={enabled ? 'btn btn-danger' : 'btn btn-primary'}
           onClick={enabled ? stopRealtime : startRealtime}
-          style={{
-            position: 'relative',
-            zIndex: 1,
-            height: 46,
-            padding: '0 22px',
-            borderColor: enabled ? 'rgba(251,113,133,0.5)' : undefined,
-            color: enabled ? '#fda4af' : undefined,
-          }}
+          style={{ height: 28, padding: '0 14px' }}
         >
-          <Power size={16} />
-          {enabled ? '停止实时变声' : '启动实时变声引擎'}
+          <Power size={13} />
+          {enabled ? '停止实时变声' : '启动实时变声'}
         </button>
-      </section>
+      </div>
+
+      <div className="scroll-page">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 1240, margin: '0 auto' }}>
 
       {errorMessage && (
         <div
@@ -827,6 +789,8 @@ export const RealtimePage: React.FC = () => {
             3. 保持单块推理耗时低于 Block Time 的 80% 可获得零卡顿直播体验。
           </div>
         </div>
+      </div>
+      </div>
       </div>
     </div>
   );

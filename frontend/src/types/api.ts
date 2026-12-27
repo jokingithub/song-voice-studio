@@ -30,6 +30,33 @@ export interface GpuInfo {
   temperature_c?: number;
 }
 
+export interface RuntimeDiagnostics {
+  cuda_ready: boolean;
+  gpu_vram_ok: boolean;
+  ffmpeg_available: boolean;
+  ffmpeg_path?: string | null;
+  desktop_packaged: boolean;
+}
+
+export interface StoragePathsResponse {
+  runtime_root: string;
+  model_root: string;
+  log_dir: string;
+  config_path?: string;
+  desktop_packaged: boolean;
+  disk?: {
+    runtime?: { free_gb?: number | null; total_gb?: number | null };
+    models?: { free_gb?: number | null; total_gb?: number | null };
+  };
+  requires_restart: boolean;
+}
+
+export interface CleanupPreviewsResponse {
+  deleted_files: number;
+  freed_bytes: number;
+  freed_mb: number;
+}
+
 export interface RuntimeInfo {
   runtime_mode: RuntimeMode;
   storage: 'local_filesystem' | 'object_storage';
@@ -41,6 +68,9 @@ export interface RuntimeInfo {
     concurrent_jobs?: number;
   } | null;
   storage_root?: string;
+  model_root?: string;
+  log_dir?: string;
+  diagnostics?: RuntimeDiagnostics | null;
   disk_free_gb?: number;
   queue_depth?: number;
   latency_ms?: number;
@@ -126,6 +156,8 @@ export interface ModelItem {
   files?: string[];
   downloadable?: boolean;
   download_source?: string | null;
+  download_sources?: string[];
+  download_fallback_source?: string | null;
   download_size_bytes?: number | null;
   download_job_id?: string | null;
   download_error?: string | null;

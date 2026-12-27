@@ -1,339 +1,257 @@
-import React, { useEffect } from 'react';
-import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Activity,
-  Cloud,
-  Cpu,
-  FolderClock,
-  HardDrive,
-  Laptop,
-  Library,
+  Clock,
+  Disc3,
   MessageSquareText,
   Mic,
-  Music4,
   Package,
-  Settings,
-  Wifi,
+  SlidersHorizontal,
+  AudioWaveform,
 } from 'lucide-react';
 import { useSettingsStore } from '@/stores/settingsStore';
+import { ConfirmModal } from '@/components/ConfirmModal';
 
-const NAV_ITEMS = [
-  { to: '/projects/new', label: '歌曲工作台', sub: '分离 · 变声 · 混音', icon: Music4 },
-  { to: '/realtime', label: '实时变声', sub: '低延迟麦克风', icon: Mic },
-  { to: '/dubbing', label: '文本配音', sub: 'CosyVoice3 合成', icon: MessageSquareText },
-  { to: '/voices', label: '音色库', sub: '模型与参考音色', icon: Library },
-  { to: '/models', label: '模型管理', sub: '权重与显存状态', icon: Package },
-  { to: '/history', label: '任务历史', sub: '项目与导出记录', icon: FolderClock },
-  { to: '/settings', label: '系统设置', sub: '路径 · 模式 · 参数', icon: Settings },
+const NAV_GROUPS = [
+  {
+    label: '创作',
+    items: [
+      { to: '/projects', label: '歌曲工作台', icon: AudioWaveform, matchPrefix: '/projects' },
+      { to: '/realtime', label: '实时变声', icon: Mic },
+      { to: '/dubbing', label: '文本配音', icon: MessageSquareText },
+    ],
+  },
+  {
+    label: '资产与引擎',
+    items: [
+      { to: '/voices', label: '音色库', icon: Disc3 },
+      { to: '/models', label: '模型管理', icon: Package },
+      { to: '/history', label: '任务历史', icon: Clock },
+    ],
+  },
+  {
+    label: '环境',
+    items: [{ to: '/settings', label: '系统设置', icon: SlidersHorizontal }],
+  },
 ];
 
+function pageTitleForPath(pathname: string): string {
+  if (pathname.startsWith('/projects')) return '歌曲工作台';
+  if (pathname.startsWith('/realtime')) return '实时变声';
+  if (pathname.startsWith('/dubbing')) return '文本配音';
+  if (pathname.startsWith('/voices')) return '音色库';
+  if (pathname.startsWith('/models')) return '模型管理';
+  if (pathname.startsWith('/history')) return '任务历史';
+  if (pathname.startsWith('/settings')) return '系统设置';
+  return '工作台';
+}
+
 export const AppShell: React.FC = () => {
-  const { runtimeMode, runtime, backendLive, setRuntimeMode, probeBackend } = useSettingsStore();
+  const {
+    runtimeMode,
+    runtime,
+    backendLive,
+    readyModelCount,
+    totalCatalogCount,
+    setRuntimeMode,
+    probeBackend,
+  } = useSettingsStore();
   const location = useLocation();
+  const navigate = useNavigate();
+  const [onboardingDismissed, setOnboardingDismissed] = useState(false);
 
   useEffect(() => {
-    probeBackend();
+    void probeBackend();
     const timer = window.setInterval(() => {
       if (!document.hidden) {
         void probeBackend();
       }
-    }, 2500);
+    }, 4500);
     return () => window.clearInterval(timer);
   }, [probeBackend]);
 
+  const vramUsedGb = ((runtime.gpu?.vram_used_mb ?? 0) / 1024).toFixed(1);
+  const vramTotalGb = ((runtime.gpu?.vram_total_mb ?? 12200) / 1024).toFixed(1);
   const vramPct = runtime.gpu?.vram_total_mb
-    ? Math.round(((runtime.gpu.vram_used_mb ?? 0) / runtime.gpu.vram_total_mb) * 100)
+    ? Math.min(100, Math.round(((runtime.gpu.vram_used_mb ?? 0) / runtime.gpu.vram_total_mb) * 100))
     : 0;
   const gpuUtilPct = typeof runtime.gpu?.utilization_pct === 'number' ? runtime.gpu.utilization_pct : null;
+  const gpuTemp = typeof runtime.gpu?.temperature_c === 'number' ? runtime.gpu.temperature_c : null;
+  const cudaReady = runtime.diagnostics ? runtime.diagnostics.cuda_ready : Boolean(runtime.gpu?.available);
+
+  const showNoCudaModal = !onboardingDismissed && backendLive && runtimeMode === 'desktop' && !cudaReady;
+  const showNoModelsModal =
+    !onboardingDismissed &&
+    backendLive &&
+    runtimeMode === 'desktop' &&
+    cudaReady &&
+    totalCatalogCount > 0 &&
+    readyModelCount === 0;
 
   return (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        width: '100%',
-        height: '100%',
-        background: 'var(--bg-void)',
-      }}
-    >
-      {/* Adaptive Top Chrome: Desktop Frameless Window Bar vs Cloud Web Header */}
-      <header
-        style={{
-          height: 52,
-          padding: '0 18px',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          borderBottom: '1px solid var(--border-subtle)',
-          background: 'rgba(9, 11, 16, 0.85)',
-          backdropFilter: 'blur(16px)',
-          flexShrink: 0,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <img
-            src="/assets/brand-logo.jpg"
-            alt="Song Voice Studio"
-            style={{
-              width: 30,
-              height: 30,
-              borderRadius: 8,
-              objectFit: 'cover',
-              border: '1px solid var(--border-amber)',
-              boxShadow: '0 0 14px var(--accent-amber-glow)',
-            }}
-          />
-          <div>
-            <div style={{ fontSize: 14, fontWeight: 700, letterSpacing: '-0.01em' }}>
-              声音研究中心{' '}
-              <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>· 专业歌曲变声工作台</span>
-            </div>
-          </div>
-
-          <span
-            style={{
-              marginLeft: 8,
-              padding: '3px 9px',
-              borderRadius: 999,
-              fontSize: 11,
-              background:
-                runtimeMode === 'desktop'
-                  ? 'rgba(245, 166, 35, 0.14)'
-                  : 'rgba(56, 189, 248, 0.14)',
-              border:
-                runtimeMode === 'desktop'
-                  ? '1px solid rgba(245, 166, 35, 0.35)'
-                  : '1px solid rgba(56, 189, 248, 0.35)',
-              color: runtimeMode === 'desktop' ? 'var(--accent-amber-bright)' : '#7dd3fc',
-            }}
-          >
-            {runtimeMode === 'desktop' ? '桌面端 · 本地显卡' : '云端 · 个人远程节点'}
+    <div className={`studio-shell ${runtimeMode === 'cloud' ? 'mode-cloud' : ''}`}>
+      {/* 44px Clean Top App Bar (Zero Project Leakage) */}
+      <header className="topbar">
+        <div className="topbar-left">
+          <img className="brand-mark" src="/assets/brand-logo.jpg" alt="声音研究中心" />
+          <span className="brand-name">声音研究中心</span>
+          <span className="slash-sep">/</span>
+          <span style={{ fontSize: 12.5, color: 'var(--text-secondary)', fontWeight: 500 }}>
+            {pageTitleForPath(location.pathname)}
           </span>
         </div>
 
-        {/* Mode Switcher & Live Runtime Telemetry */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <div
-            className="studio-well"
-            style={{ display: 'inline-flex', padding: 3, gap: 3, borderRadius: 10 }}
-          >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div className="seg" role="group" aria-label="运行模式">
             <button
+              type="button"
+              className={`seg-item ${runtimeMode === 'desktop' ? 'active' : ''}`}
               onClick={() => setRuntimeMode('desktop')}
-              className="btn"
-              style={{
-                height: 28,
-                padding: '0 10px',
-                fontSize: 12,
-                border: 'none',
-                background:
-                  runtimeMode === 'desktop' ? 'rgba(245,166,35,0.2)' : 'transparent',
-                color:
-                  runtimeMode === 'desktop' ? 'var(--accent-amber-bright)' : 'var(--text-secondary)',
-              }}
             >
-              <Laptop size={13} /> 桌面端
+              桌面端
             </button>
             <button
+              type="button"
+              className={`seg-item ${runtimeMode === 'cloud' ? 'active' : ''}`}
               onClick={() => setRuntimeMode('cloud')}
-              className="btn"
-              style={{
-                height: 28,
-                padding: '0 10px',
-                fontSize: 12,
-                border: 'none',
-                background:
-                  runtimeMode === 'cloud' ? 'rgba(56,189,248,0.2)' : 'transparent',
-                color: runtimeMode === 'cloud' ? '#7dd3fc' : 'var(--text-secondary)',
-              }}
             >
-              <Cloud size={13} /> 云端
+              云端
             </button>
           </div>
 
-          {runtimeMode === 'cloud' ? (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                padding: '4px 10px',
-                borderRadius: 999,
-                background: 'rgba(56,189,248,0.08)',
-                border: '1px solid rgba(56,189,248,0.25)',
-                fontSize: 12,
-              }}
-            >
-              <Wifi size={13} color="#38bdf8" />
-              <span>自建云端节点</span>
-              <span className="mono" style={{ color: '#7dd3fc', fontSize: 11 }}>
-                延迟 {runtime.latency_ms ?? 24} ms
-              </span>
-            </div>
-          ) : (
-            <div
-              className="mono"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 7,
-                fontSize: 11,
-                color: 'var(--text-secondary)',
-              }}
-            >
-              <span
-                className="led-dot live"
-                style={{ background: backendLive ? 'var(--accent-emerald)' : 'var(--accent-amber)' }}
-              />
-              {backendLive ? '127.0.0.1:8000 已连接' : '本地演示模式'}
-            </div>
-          )}
+          <button
+            type="button"
+            className="node-status mono"
+            onClick={() => void probeBackend()}
+            title="点击探测服务连接状态"
+          >
+            <span className={`status-dot ${backendLive ? 'green' : ''}`} />
+            <span>
+              {runtimeMode === 'cloud'
+                ? backendLive
+                  ? `云端已连接 · ${runtime.latency_ms ?? 24} ms`
+                  : '云端未连接'
+                : backendLive
+                ? '本地服务已连接'
+                : '未连接后端'}
+            </span>
+          </button>
         </div>
       </header>
 
       {/* Main Studio Body */}
-      <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
-        {/* Left Navigation Rail */}
-        <aside
-          style={{
-            width: 236,
-            padding: 14,
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-            borderRight: '1px solid var(--border-subtle)',
-            background: 'rgba(11, 13, 18, 0.85)',
-            flexShrink: 0,
-          }}
-        >
-          <nav style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const isWorkbench =
-                item.to === '/projects/new' && location.pathname.startsWith('/projects');
-              return (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  style={({ isActive }) => {
-                    const active = isActive || isWorkbench;
-                    return {
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 11,
-                      padding: '10px 12px',
-                      borderRadius: 12,
-                      textDecoration: 'none',
-                      color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
-                      background: active
-                        ? 'linear-gradient(90deg, rgba(245,166,35,0.16), rgba(245,166,35,0.03))'
-                        : 'transparent',
-                      border: active
-                        ? '1px solid rgba(245,166,35,0.32)'
-                        : '1px solid transparent',
-                      transition: 'all 0.18s var(--ease-studio)',
-                    };
-                  }}
-                >
-                  <Icon size={17} />
-                  <div style={{ display: 'flex', flexDirection: 'column' }}>
-                    <span style={{ fontSize: 13, fontWeight: 600 }}>{item.label}</span>
-                    <span style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
-                      {item.sub}
-                    </span>
-                  </div>
-                </NavLink>
-              );
-            })}
-          </nav>
+      <div className="workspace-body">
+        <aside className="rail">
+          <div>
+            {NAV_GROUPS.map((group, gIdx) => (
+              <div key={group.label}>
+                <div className="rail-section-label" style={gIdx > 0 ? { marginTop: 10 } : undefined}>
+                  {group.label}
+                </div>
+                <nav className="rail-nav">
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    const matchActive = item.matchPrefix
+                      ? location.pathname.startsWith(item.matchPrefix)
+                      : location.pathname === item.to;
+                    return (
+                      <NavLink
+                        key={item.to}
+                        to={item.to}
+                        className={`rail-item ${matchActive ? 'active' : ''}`}
+                      >
+                        <Icon size={15} strokeWidth={1.6} />
+                        <span>{item.label}</span>
+                      </NavLink>
+                    );
+                  })}
+                </nav>
+              </div>
+            ))}
+          </div>
 
-          {/* Bottom Hardware / Cloud Telemetry Dock */}
-          <div className="studio-well" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, fontWeight: 600 }}>
-                <Cpu size={13} color={runtimeMode === 'desktop' ? '#f5a623' : '#38bdf8'} />
-                {runtimeMode === 'desktop' ? '本地显卡状态' : '个人云端显卡'}
-              </span>
-              <span style={{ fontSize: 10.5, color: 'var(--accent-emerald)' }}>
-                在线
-              </span>
+          {/* Compact Hardware Telemetry Block */}
+          <div className="hw-dock">
+            <div className="hw-head">
+              <span>{runtimeMode === 'desktop' ? '本地显卡' : '远程节点'}</span>
+              {gpuTemp != null && (
+                <span className="mono" style={{ color: gpuTemp >= 80 ? 'var(--accent-rose)' : 'var(--accent-emerald)' }}>
+                  {gpuTemp}°C
+                </span>
+              )}
             </div>
-
-            <div style={{ fontSize: 11, color: 'var(--text-secondary)', lineHeight: 1.35 }}>
-              {runtime.gpu?.name ?? 'CPU 模式'}
+            <div className="hw-name" title={runtime.gpu?.name ?? '未连接'}>
+              {runtime.gpu?.name?.replace(/^NVIDIA GeForce\s+/i, '') ?? '未连接本地服务'}
             </div>
-
             <div>
-              <div
-                className="mono"
-                style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, marginBottom: 4 }}
-              >
-                <span style={{ color: 'var(--text-muted)' }}>显存占用</span>
-                <span>
-                  {((runtime.gpu?.vram_used_mb ?? 0) / 1024).toFixed(1)} /{' '}
-                  {((runtime.gpu?.vram_total_mb ?? 12288) / 1024).toFixed(0)} GB
+              <div className="mono" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: 'var(--text-secondary)', marginBottom: 4 }}>
+                <span>显存占用</span>
+                <span style={{ color: 'var(--text-primary)' }}>
+                  {vramUsedGb} / {vramTotalGb} GB
                 </span>
               </div>
-              <div style={{ height: 5, borderRadius: 99, background: 'rgba(255,255,255,0.07)', overflow: 'hidden' }}>
+              <div className="hair-bar">
                 <div
+                  className="hair-bar-fill"
                   style={{
                     width: `${vramPct}%`,
-                    height: '100%',
-                    background:
-                      runtimeMode === 'desktop'
-                        ? 'linear-gradient(90deg, #f5a623, #fb923c)'
-                        : 'linear-gradient(90deg, #38bdf8, #a78bfa)',
+                    background: runtimeMode === 'cloud' ? 'var(--accent-cyan)' : 'var(--text-primary)',
                   }}
                 />
               </div>
             </div>
-
-            <div
-              className="mono"
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                fontSize: 10,
-                color: 'var(--text-muted)',
-                paddingTop: 6,
-                borderTop: '1px solid var(--border-subtle)',
-              }}
-            >
-              {runtimeMode === 'desktop' ? (
-                <>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                    <HardDrive size={11} /> 剩余 {runtime.disk_free_gb ?? 214} GB
-                  </span>
-                  <span>
-                    {gpuUtilPct !== null ? `核心 ${gpuUtilPct}% · ` : ''}
-                    {runtime.gpu?.temperature_c != null ? `${runtime.gpu.temperature_c}°C` : '--°C'}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                    <Activity size={11} /> 队列 {runtime.queue_depth ?? 0} 任务
-                  </span>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                    <Wifi size={11} /> {runtime.latency_ms ?? 24}ms
-                  </span>
-                </>
-              )}
+            {gpuUtilPct != null && (
+              <div>
+                <div className="mono" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: 'var(--text-secondary)', marginBottom: 4 }}>
+                  <span>GPU 核心</span>
+                  <span style={{ color: 'var(--text-primary)' }}>{gpuUtilPct}%</span>
+                </div>
+                <div className="hair-bar">
+                  <div className="hair-bar-fill" style={{ width: `${gpuUtilPct}%`, background: 'var(--accent-cyan)' }} />
+                </div>
+              </div>
+            )}
+            <div className="hw-foot mono">
+              <span>{runtime.disk_free_gb != null ? `${runtime.disk_free_gb} GB 可用` : '免账号模式'}</span>
+              <span>{readyModelCount} 模型</span>
             </div>
           </div>
         </aside>
 
-        {/* Scrollable Workspace Content */}
-        <main
-          style={{
-            flex: 1,
-            minWidth: 0,
-            overflowY: 'auto',
-            padding: '20px 24px 32px',
-          }}
-        >
+        <main className="stage">
           <Outlet />
         </main>
       </div>
+
+      {/* Desktop First-Run Hardware & Model Onboarding */}
+      <ConfirmModal
+        open={showNoCudaModal}
+        title="未检测到 NVIDIA CUDA 独显"
+        message="本地人声分离、Seed-VC 变声与 CosyVoice3 配音需要 NVIDIA CUDA 显卡支持（推荐 ≥ 6 GB 显存）。"
+        detail="你可以继续以本地模式浏览，或在「系统设置」切换到个人云端 GPU 节点使用全部推理功能。"
+        confirmLabel="前往配置云端节点"
+        cancelLabel="稍后再说"
+        onCancel={() => setOnboardingDismissed(true)}
+        onConfirm={() => {
+          setOnboardingDismissed(true);
+          setRuntimeMode('cloud');
+          navigate('/settings');
+        }}
+      />
+
+      <ConfirmModal
+        open={showNoModelsModal}
+        title="欢迎使用声音研究中心"
+        message={`硬件环境已就绪（${runtime.gpu?.name ?? 'CUDA GPU'}），尚未检测到本地模型权重。`}
+        detail="独立安装包不含大体积模型文件，首次使用请前往「模型管理」按需一键下载 UVR5、Seed-VC 或 CosyVoice3 模型。"
+        confirmLabel="前往模型管理"
+        cancelLabel="稍后再说"
+        onCancel={() => setOnboardingDismissed(true)}
+        onConfirm={() => {
+          setOnboardingDismissed(true);
+          navigate('/models');
+        }}
+      />
     </div>
   );
 };

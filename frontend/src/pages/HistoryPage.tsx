@@ -1,152 +1,185 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Download, Play, RotateCcw, Search, Trash2 } from 'lucide-react';
-import { useProjectStore } from '@/stores/projectStore';
+import { RefreshCw, Trash2 } from 'lucide-react';
+import { studioApi } from '@/api/client';
+import type { Project } from '@/types/api';
+import { ConfirmModal } from '@/components/ConfirmModal';
+
+const STATUS_CN: Record<string, string> = {
+  draft: '草稿',
+  separated: '已分离',
+  converted: '已变声',
+  mixed: '已混音',
+  completed: '已完成',
+  running: '运行中',
+  failed: '失败',
+};
+
+const MODE_CN: Record<string, string> = {
+  song_conversion: '歌曲变声',
+  text_dubbing: '文本配音',
+  realtime_conversion: '实时变声',
+};
 
 export const HistoryPage: React.FC = () => {
-  const { projects, selectProject, deleteProject } = useProjectStore();
   const navigate = useNavigate();
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [pendingDelete, setPendingDelete] = useState<Project | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const loadHistory = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await studioApi.listProjects(1, 50);
+      setProjects(res.items ?? []);
+    } catch {
+      setProjects([]);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadHistory();
+  }, [loadHistory]);
 
   const filtered = projects.filter((p) => {
-    const matchText =
-      p.name.toLowerCase().includes(query.toLowerCase()) ||
-      (p.source_filename ?? '').toLowerCase().includes(query.toLowerCase());
+    const q = query.trim().toLowerCase();
+    const matchText = !q || p.name.toLowerCase().includes(q) || p.id.toLowerCase().includes(q);
     const matchStatus = statusFilter === 'all' || p.status === statusFilter;
     return matchText && matchStatus;
   });
 
+  const handleConfirmDelete = async () => {
+    if (!pendingDelete) return;
+    setDeleting(true);
+    try {
+      await studioApi.deleteProject(pendingDelete.id);
+      setPendingDelete(null);
+      await loadHistory();
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 18, maxWidth: 1280, margin: '0 auto' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
-        <div>
-          <h1 style={{ margin: 0, fontSize: 22 }}>任务历史</h1>
-          <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--text-secondary)' }}>
-            桌面端与云端共享统一项目结构，支持断点复用、一键重跑与产物下载
-          </p>
+    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+      <div className="sub-toolbar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span style={{ fontSize: 13, fontWeight: 600 }}>任务历史</span>
+          <span className="slash-sep">/</span>
+          <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+            共 {projects.length} 个本地项目记录（SQLite）
+          </span>
         </div>
-
-        <div style={{ display: 'flex', gap: 10 }}>
-          <div className="studio-well" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 12px', height: 38 }}>
-            <Search size={14} color="var(--text-muted)" />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索项目名或原唱文件..."
-              style={{
-                background: 'transparent',
-                border: 'none',
-                outline: 'none',
-                color: 'var(--text-primary)',
-                fontSize: 13,
-              }}
-            />
-          </div>
-
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <input
+            className="field-input"
+            style={{ width: 210, height: 28 }}
+            placeholder="搜索项目名称..."
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
           <select
+            className="field-select"
+            style={{ width: 116, height: 28, fontSize: 12 }}
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            style={{
-              height: 38,
-              padding: '0 12px',
-              borderRadius: 10,
-              background: '#121620',
-              color: 'var(--text-primary)',
-              border: '1px solid var(--border-medium)',
-            }}
           >
             <option value="all">全部状态</option>
-            <option value="completed">已完成</option>
-            <option value="running">运行中</option>
-            <option value="failed">失败</option>
+            <option value="draft">草稿</option>
+            <option value="separated">已分离</option>
+            <option value="converted">已变声</option>
+            <option value="mixed">已混音</option>
           </select>
+          <button type="button" className="btn" style={{ height: 28 }} onClick={() => void loadHistory()}>
+            <RefreshCw size={13} />
+          </button>
         </div>
       </div>
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        {filtered.map((proj) => (
-          <div
-            key={proj.id}
-            className="studio-panel"
-            style={{
-              padding: 16,
-              display: 'grid',
-              gridTemplateColumns: '64px minmax(0, 1.4fr) 170px 220px',
-              gap: 16,
-              alignItems: 'center',
-            }}
-          >
-            <img
-              src={proj.cover_image ?? '/assets/voice-cover-amber.jpg'}
-              alt={proj.name}
-              style={{ width: 64, height: 64, borderRadius: 12, objectFit: 'cover' }}
-            />
-
-            <div style={{ minWidth: 0 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ fontSize: 15, fontWeight: 600 }}>{proj.name}</span>
-                <span
-                  className="mono"
-                  style={{
-                    fontSize: 10,
-                    padding: '2px 7px',
-                    borderRadius: 99,
-                    background:
-                      proj.deployment_mode === 'cloud'
-                        ? 'rgba(56,189,248,0.16)'
-                        : 'rgba(245,166,35,0.16)',
-                    color: proj.deployment_mode === 'cloud' ? '#7dd3fc' : '#ffc457',
-                  }}
-                >
-                  {proj.deployment_mode === 'cloud' ? '云端' : '桌面端'}
-                </span>
-              </div>
-              <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>
-                原唱：{proj.source_filename} · 目标音色：{proj.target_voice_name}
-              </div>
+      <div className="scroll-page">
+        <div style={{ maxWidth: 1160, margin: '0 auto' }}>
+          {loading && projects.length === 0 ? (
+            <div className="studio-panel" style={{ padding: 28, textAlign: 'center', color: 'var(--text-secondary)' }}>
+              正在读取项目记录…
             </div>
-
-            <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <span
-                style={{
-                  color:
-                    proj.status === 'completed'
-                      ? '#34d399'
-                      : proj.status === 'running'
-                      ? '#f5a623'
-                      : '#fb7185',
-                }}
-              >
-                ● {proj.status === 'completed' ? '已完成' : proj.status === 'running' ? '运行中' : proj.status === 'failed' ? '失败' : '草稿'}
-              </span>
-              <span>引擎：{proj.engine === 'rvc' ? 'RVC' : 'Seed-VC'}</span>
-              <span>耗时：{proj.processing_sec ?? '--'}秒</span>
+          ) : filtered.length === 0 ? (
+            <div className="studio-panel" style={{ padding: 28, textAlign: 'center', color: 'var(--text-secondary)' }}>
+              暂无匹配的历史项目。
             </div>
+          ) : (
+            <div className="data-list">
+              {filtered.map((p) => {
+                const dot = p.status === 'mixed' || p.status === 'completed' ? 'green' : p.status === 'failed' ? 'red' : 'blue';
+                const created = p.created_at ? new Date(p.created_at).toLocaleString('zh-CN') : '';
+                return (
+                  <div
+                    key={p.id}
+                    className="model-row"
+                    style={{ gridTemplateColumns: 'minmax(0, 1.7fr) 140px 140px' }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 13.5, fontWeight: 500 }}>{p.name}</span>
+                        <span className="chip">{MODE_CN[p.mode] ?? p.mode}</span>
+                        <span className="chip mono">{p.id.slice(0, 8)}</span>
+                      </div>
+                      <div className="mono" style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
+                        创建于 {created}
+                      </div>
+                    </div>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button
-                className="btn btn-cyan"
-                onClick={() => {
-                  selectProject(proj.id);
-                  navigate(`/projects/${proj.id}`);
-                }}
-              >
-                <Play size={14} /> 打开
-              </button>
-              <button className="btn" title="下载导出歌曲">
-                <Download size={14} />
-              </button>
-              <button className="btn" title="重新运行">
-                <RotateCcw size={14} />
-              </button>
-              <button className="btn" onClick={() => deleteProject(proj.id)} title="删除项目">
-                <Trash2 size={14} />
-              </button>
+                    <div style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span className={`status-dot ${dot}`} />
+                      <span>{STATUS_CN[p.status] ?? p.status}</span>
+                    </div>
+
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ height: 28 }}
+                        onClick={() => {
+                          if (p.mode === 'text_dubbing') navigate('/dubbing');
+                          else if (p.mode === 'realtime_conversion') navigate('/realtime');
+                          else navigate(`/projects/${p.id}`);
+                        }}
+                      >
+                        打开
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        style={{ height: 28, padding: '0 8px' }}
+                        title="删除项目"
+                        onClick={() => setPendingDelete(p)}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-          </div>
-        ))}
+          )}
+        </div>
       </div>
+
+      <ConfirmModal
+        open={Boolean(pendingDelete)}
+        title="删除历史项目"
+        message={`确定删除项目「${pendingDelete?.name ?? ''}」吗？`}
+        detail="将同时清理该项目下的本地音频产物与历史记录，无法撤销。"
+        confirmLabel="确认删除"
+        danger
+        busy={deleting}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={handleConfirmDelete}
+      />
     </div>
   );
 };

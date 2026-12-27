@@ -1,5 +1,6 @@
 import type {
   Artifact,
+  CleanupPreviewsResponse,
   ConversionPreviewRequestPayload,
   ConversionRequestPayload,
   Job,
@@ -13,10 +14,12 @@ import type {
   RuntimeInfo,
   RuntimeMode,
   SeparationParams,
+  StoragePathsResponse,
   TtsCapabilities,
   TtsRequestPayload,
 } from '@/types/api';
 import { getRuntimeForMode } from '@/data/mockStudioData';
+import { detectDefaultDesktopApiUrl } from '@/utils/desktopBridge';
 
 export interface ApiClientConfig {
   baseUrl: string;
@@ -83,6 +86,9 @@ export class StudioApiClient {
           storage: raw.storage ?? base.storage,
           queue: raw.queue ?? base.queue,
           storage_root: raw.storage_root ?? base.storage_root,
+          model_root: raw.model_root ?? undefined,
+          log_dir: raw.log_dir ?? undefined,
+          diagnostics: raw.diagnostics ?? null,
           disk_free_gb: raw.disk_free_gb ?? base.disk_free_gb,
           capabilities: raw.capabilities ?? base.capabilities,
           gpu: raw.gpu
@@ -402,6 +408,36 @@ export class StudioApiClient {
     return data.items ?? [];
   }
 
+  async getStoragePaths(): Promise<StoragePathsResponse> {
+    const res = await fetch(`${this.baseUrl}/api/v1/settings/paths`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw await this.extractError(res, '获取存储目录设置失败');
+    return res.json();
+  }
+
+  async updateStoragePaths(patch: {
+    runtime_root?: string | null;
+    model_root?: string | null;
+  }): Promise<StoragePathsResponse> {
+    const res = await fetch(`${this.baseUrl}/api/v1/settings/paths`, {
+      method: 'PUT',
+      headers: this.headers({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(patch),
+    });
+    if (!res.ok) throw await this.extractError(res, '保存存储目录失败');
+    return res.json();
+  }
+
+  async cleanupPreviewCache(): Promise<CleanupPreviewsResponse> {
+    const res = await fetch(`${this.baseUrl}/api/v1/settings/cleanup-previews`, {
+      method: 'POST',
+      headers: this.headers(),
+    });
+    if (!res.ok) throw await this.extractError(res, '清理试听缓存失败');
+    return res.json();
+  }
+
   artifactDownloadUrl(artifactId: string): string {
     return `${this.baseUrl}/api/v1/artifacts/${artifactId}/download`;
   }
@@ -418,5 +454,5 @@ export class StudioApiClient {
 }
 
 export const studioApi = new StudioApiClient({
-  baseUrl: 'http://127.0.0.1:8000',
+  baseUrl: detectDefaultDesktopApiUrl(),
 });

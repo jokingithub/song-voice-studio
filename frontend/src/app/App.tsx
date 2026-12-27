@@ -1,6 +1,7 @@
 import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from '@/app/AppShell';
+import { SongProjectsPage } from '@/pages/SongProjectsPage';
 import { ProjectWorkbenchPage } from '@/pages/ProjectWorkbenchPage';
 import { RealtimePage } from '@/pages/RealtimePage';
 import { TextDubbingPage } from '@/pages/TextDubbingPage';
@@ -14,7 +15,8 @@ export const App: React.FC = () => {
     <BrowserRouter>
       <Routes>
         <Route element={<AppShell />}>
-          <Route path="/" element={<Navigate to="/projects/new" replace />} />
+          <Route path="/" element={<Navigate to="/projects" replace />} />
+          <Route path="/projects" element={<SongProjectsPage />} />
           <Route path="/projects/new" element={<ProjectWorkbenchPage />} />
           <Route path="/projects/:projectId" element={<ProjectWorkbenchPage />} />
           <Route path="/realtime" element={<RealtimePage />} />
