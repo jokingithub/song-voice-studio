@@ -730,6 +730,176 @@ def delete_rvc_model(model_id: str) -> Response:
     return Response(status_code=204)
 
 
+def _resolve_base_model_slots(model_id: str) -> dict:
+    """Return whitelisted file slots (slot -> target Path) for any base model."""
+    if model_id in separation_engine.MODEL_DEFINITIONS:
+        defn = separation_engine.MODEL_DEFINITIONS[model_id]
+        slots = [
+            {
+                "slot": fname,
+                "filename": fname,
+                "label": "模型权重" if fname.endswith((".ckpt", ".onnx")) else "配置文件",
+                "target": (separation_engine.model_dir / fname).resolve(),
+                "current": (separation_engine.model_dir / fname).resolve(),
+            }
+            for fname in defn["files"]
+        ]
+        return {
+            "model_id": model_id,
+            "engine": "uvr5",
+            "name": defn["name"],
+            "target_root": str(separation_engine.model_dir),
+            "slots": slots,
+        }
+
+    if model_id == rvc_engine.BASE_MODEL_ID:
+        defn = rvc_engine.MODEL_DEFINITIONS[model_id]
+        slots = [
+            {
+                "slot": fname,
+                "filename": fname,
+                "label": "特征提取模型 (HuBERT)" if "hubert" in fname.lower() else "基频提取模型 (RMVPE)",
+                "target": (rvc_engine.base_model_root / fname).resolve(),
+                "current": (rvc_engine.base_model_root / fname).resolve(),
+            }
+            for fname in defn["required_files"]
+        ]
+        return {
+            "model_id": model_id,
+            "engine": "rvc",
+            "name": defn["name"],
+            "target_root": str(rvc_engine.base_model_root),
+            "slots": slots,
+        }
+
+    if model_id in seed_vc_engine.MODEL_DEFINITIONS:
+        defn = seed_vc_engine.MODEL_DEFINITIONS[model_id]
+        found_ckpt, found_cfg = seed_vc_engine._find_model_files(defn)
+        default_ckpt_dir = seed_vc_engine.checkpoint_root / "modelscope-seedvc" / "Seed-VC"
+        slots = [
+            {
+                "slot": defn["checkpoint"],
+                "filename": defn["checkpoint"],
+                "label": "主权重 (.pth)",
+                "target": (found_ckpt or (default_ckpt_dir / defn["checkpoint"])).resolve(),
+                "current": (found_ckpt or (default_ckpt_dir / defn["checkpoint"])).resolve(),
+            },
+            {
+                "slot": defn["config"],
+                "filename": defn["config"],
+                "label": "配置文件 (.yml)",
+                "target": (found_cfg or (default_ckpt_dir / defn["config"])).resolve(),
+                "current": (found_cfg or (default_ckpt_dir / defn["config"])).resolve(),
+            },
+        ]
+        for rel in seed_vc_engine.MODEL_LOCAL_REQUIREMENTS.get(model_id, ()):
+            p = (seed_vc_engine.model_root / rel).resolve()
+            slots.append(
+                {
+                    "slot": rel,
+                    "filename": Path(rel).name,
+                    "label": "推理依赖",
+                    "target": p,
+                    "current": p,
+                }
+            )
+        return {
+            "model_id": model_id,
+            "engine": "seedvc",
+            "name": defn["name"],
+            "target_root": str(seed_vc_engine.model_root),
+            "slots": slots,
+        }
+
+    if model_id in tts_engine.MODEL_DEFINITIONS:
+        defn = tts_engine.MODEL_DEFINITIONS[model_id]
+        base_dir = (tts_engine.model_root / defn["directory"]).resolve()
+        slots = [
+            {
+                "slot": rel,
+                "filename": Path(rel).name,
+                "label": "CosyVoice3 文件",
+                "target": (base_dir / rel).resolve(),
+                "current": (base_dir / rel).resolve(),
+            }
+            for rel in defn["required_files"]
+        ]
+        return {
+            "model_id": model_id,
+            "engine": "cosyvoice",
+            "name": defn["name"],
+            "target_root": str(base_dir),
+            "slots": slots,
+        }
+
+    raise HTTPException(status_code=404, detail=f"未找到基础模型定义：{model_id}")
+
+
+def _serialize_base_model_slots(info: dict) -> dict:
+    files_out = []
+    for s in info["slots"]:
+        cur: Path = s["current"]
+        exists = cur.is_file() and cur.stat().st_size > 0
+        files_out.append(
+            {
+                "slot": s["slot"],
+                "filename": s["filename"],
+                "label": s["label"],
+                "exists": exists,
+                "size_bytes": cur.stat().st_size if exists else None,
+            }
+        )
+    return {
+        "model_id": info["model_id"],
+        "engine": info["engine"],
+        "name": info["name"],
+        "target_root": info["target_root"],
+        "files": files_out,
+        "ready_count": sum(1 for f in files_out if f["exists"]),
+        "total_count": len(files_out),
+    }
+
+
+@app.get("/api/v1/models/base/{model_id}/files")
+def get_base_model_files(model_id: str) -> dict:
+    return _serialize_base_model_slots(_resolve_base_model_slots(model_id))
+
+
+@app.post("/api/v1/models/base/{model_id}/import-file")
+async def import_base_model_file(
+    model_id: str,
+    slot: Annotated[str, Form()],
+    file: Annotated[UploadFile, File(...)],
+) -> dict:
+    info = _resolve_base_model_slots(model_id)
+    matched = next((s for s in info["slots"] if s["slot"] == slot), None)
+    if not matched:
+        raise HTTPException(status_code=400, detail=f"无效的目标文件槽位：{slot}")
+
+    target_path: Path = matched["target"]
+    expected_ext = target_path.suffix.lower()
+    uploaded_ext = Path(file.filename or "").suffix.lower()
+    if expected_ext and uploaded_ext and uploaded_ext != expected_ext:
+        # Allow .yml / .yaml interchangeably
+        if not ({expected_ext, uploaded_ext} <= {".yml", ".yaml"}):
+            raise HTTPException(
+                status_code=400,
+                detail=f"文件格式不匹配：槽位 {matched['filename']} 需要 {expected_ext} 文件，但上传了 {uploaded_ext}",
+            )
+
+    await _write_upload_atomic(file, target_path)
+    updated_info = _resolve_base_model_slots(model_id)
+    payload = _serialize_base_model_slots(updated_info)
+    catalog_items = (
+        separation_engine.catalog_models()
+        + seed_vc_engine.catalog_models()
+        + rvc_engine.catalog_models()
+        + tts_engine.catalog_models()
+    )
+    payload["model"] = next((item for item in catalog_items if item["id"] == model_id), None)
+    return payload
+
+
 @app.get("/api/v1/mix/presets")
 def list_mix_presets() -> dict:
     return {

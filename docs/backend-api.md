@@ -136,7 +136,7 @@ RVC 请求示例：
 }
 ~~~
 
-RVC 模型放在 models/downloads/rvc/ 下，主模型使用 .pth 文件，可选索引使用同目录下的 .index 文件。RVC 基础推理资源包含 hubert_base.pt 和 rmvpe.pt，可以从模型管理接口下载到 rvc/base_model/。RVC 运行器使用独立 Python 环境，环境变量 SONG_VOICE_RVC_PYTHON 可以指定该环境中的 Python 可执行文件。
+RVC 模型放在 models/downloads/rvc/ 下，主模型使用 .pth 文件，可选索引使用同目录下的 .index 文件。RVC 基础推理资源包含 hubert_base.pt 和 rmvpe.pt，可以从模型管理接口下载到 rvc/base_model/。主下载源不可用时，RMVPE 会回退到魔搭 jaman21/rmvpe。RVC 运行器使用独立 Python 环境，环境变量 SONG_VOICE_RVC_PYTHON 可以指定该环境中的 Python 可执行文件。
 
 Seed-VC 请求示例：
 

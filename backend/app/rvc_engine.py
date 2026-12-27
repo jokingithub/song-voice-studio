@@ -166,14 +166,20 @@ class RvcEngine:
             primary_error = exc
 
         fallback_errors: list[str] = []
+        if progress_callback and (primary_error or not self._base_assets_ready()):
+            progress_callback(50.0)
         if not self._find_asset("hubert_base.pt"):
             try:
                 self._download_hubert_from_huggingface(download)
+                if progress_callback:
+                    progress_callback(75.0)
             except Exception as exc:
                 fallback_errors.append(f"Hubert: {exc}")
         if not self._find_asset("rmvpe.pt"):
             try:
                 self._download_rmvpe_from_modelscope(download)
+                if progress_callback:
+                    progress_callback(100.0)
             except Exception as exc:
                 fallback_errors.append(f"RMVPE: {exc}")
 

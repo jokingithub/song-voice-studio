@@ -1,5 +1,6 @@
 import type {
   Artifact,
+  BaseModelFilesResponse,
   CleanupPreviewsResponse,
   ConversionPreviewRequestPayload,
   ConversionRequestPayload,
@@ -199,6 +200,27 @@ export class StudioApiClient {
       headers: this.headers(),
     });
     if (!res.ok && res.status !== 204) throw await this.extractError(res, '删除 RVC 模型失败');
+  }
+
+  async getBaseModelFiles(modelId: string): Promise<BaseModelFilesResponse> {
+    const res = await fetch(`${this.baseUrl}/api/v1/models/base/${encodeURIComponent(modelId)}/files`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw await this.extractError(res, '获取基础模型文件清单失败');
+    return res.json();
+  }
+
+  async importBaseModelFile(modelId: string, slot: string, file: File): Promise<BaseModelFilesResponse> {
+    const form = new FormData();
+    form.append('slot', slot);
+    form.append('file', file);
+    const res = await fetch(`${this.baseUrl}/api/v1/models/base/${encodeURIComponent(modelId)}/import-file`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: form,
+    });
+    if (!res.ok) throw await this.extractError(res, '导入基础模型文件失败');
+    return res.json();
   }
 
   async getRealtimeCapabilities(): Promise<RealtimeCapabilities> {

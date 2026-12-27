@@ -669,7 +669,7 @@ input[type='checkbox']:checked::after {
 .model-row {
   padding: 15px 18px;
   display: grid;
-  grid-template-columns: minmax(0, 1.85fr) 172px 156px;
+  grid-template-columns: minmax(0, 1.8fr) 168px 210px;
   align-items: center;
   gap: 16px;
   border-bottom: 1px solid var(--border-subtle);

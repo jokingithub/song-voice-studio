@@ -177,6 +177,25 @@ export interface ModelDownloadJob {
   finished_at?: string | null;
 }
 
+export interface BaseModelFileSlot {
+  slot: string;
+  filename: string;
+  label: string;
+  exists: boolean;
+  size_bytes: number | null;
+}
+
+export interface BaseModelFilesResponse {
+  model_id: string;
+  engine: EngineKind;
+  name: string;
+  target_root: string;
+  files: BaseModelFileSlot[];
+  ready_count: number;
+  total_count: number;
+  model?: ModelItem | null;
+}
+
 export interface VoiceProfile {
   id: string;
   name: string;

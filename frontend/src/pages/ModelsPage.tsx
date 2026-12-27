@@ -1,10 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRight, Download, FolderOpen, RefreshCw, Upload } from 'lucide-react';
+import { ArrowRight, Download, RefreshCw, Upload } from 'lucide-react';
 import { useModelStore } from '@/stores/modelStore';
 import { useSettingsStore } from '@/stores/settingsStore';
-import { openFolderDesktop } from '@/utils/desktopBridge';
-import { ModelImportModal } from '@/components/ModelImportModal';
+import { BaseModelImportModal } from '@/components/BaseModelImportModal';
 
 function formatBytesHuman(bytes?: number | null): string {
   if (!bytes || bytes <= 0) return '--';
@@ -25,11 +24,10 @@ function formatDownloadSource(src?: string | null): string {
 export const ModelsPage: React.FC = () => {
   const navigate = useNavigate();
   const { models, refreshModels, startDownload } = useModelStore();
-  const { probeBackend, storagePaths, runtime } = useSettingsStore();
-  const rvcModelDir = `${storagePaths?.model_root || runtime.model_root || 'models/downloads'}\\rvc`;
+  const { probeBackend } = useSettingsStore();
   const [filter, setFilter] = useState<'all' | 'ready' | 'downloadable'>('all');
   const [refreshing, setRefreshing] = useState(false);
-  const [showImport, setShowImport] = useState(false);
+  const [importTarget, setImportTarget] = useState<{ id: string; name: string } | null>(null);
 
   useEffect(() => {
     void refreshModels();
@@ -91,14 +89,6 @@ export const ModelsPage: React.FC = () => {
               待下载 ({dlCount})
             </button>
           </div>
-          <button
-            type="button"
-            className="btn btn-primary"
-            style={{ height: 28 }}
-            onClick={() => setShowImport(true)}
-          >
-            <Upload size={13} /> 导入本地模型
-          </button>
           <button
             type="button"
             className="btn"
@@ -261,45 +251,58 @@ export const ModelsPage: React.FC = () => {
                       </span>
                     </div>
 
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6 }}>
                       {isReady ? (
-                        <span className="chip" style={{ color: 'var(--accent-emerald)' }}>
-                          ● 已就绪
-                        </span>
-                      ) : m.downloadable ? (
-                        <button
-                          type="button"
-                          className={`btn ${isDownloading ? '' : 'btn-primary'}`}
-                          disabled={isDownloading}
-                          onClick={() => void startDownload(m.id)}
-                        >
-                          {isDownloading ? (
-                            <>
-                              <span className="spin-ring" /> 下载中 {pct}%
-                            </>
-                          ) : isError ? (
-                            <>
-                              <RefreshCw size={13} /> 重试下载
-                            </>
-                          ) : (
-                            <>
-                              <Download size={13} /> 一键下载
-                            </>
-                          )}
-                        </button>
-                      ) : m.engine === 'rvc' ? (
-                        <button
-                          type="button"
-                          className="btn"
-                          style={{ height: 28, fontSize: 12 }}
-                          onClick={() => void openFolderDesktop(rvcModelDir)}
-                        >
-                          <FolderOpen size={13} /> 打开 RVC 目录
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-ghost"
+                            style={{ height: 26, padding: '0 8px', fontSize: 11.5 }}
+                            title="查看或逐个覆盖导入该基础模型文件"
+                            onClick={() => setImportTarget({ id: m.id, name: m.name })}
+                          >
+                            <Upload size={12} /> 手动导入
+                          </button>
+                          <span className="chip" style={{ color: 'var(--accent-emerald)' }}>
+                            ● 已就绪
+                          </span>
+                        </>
                       ) : (
-                        <span className="chip" style={{ color: 'var(--text-muted)' }}>
-                          需手动导入
-                        </span>
+                        <>
+                          <button
+                            type="button"
+                            className="btn"
+                            style={{ height: 28, padding: '0 10px', fontSize: 12 }}
+                            disabled={isDownloading}
+                            title="逐个文件手动导入，无需手动找文件夹"
+                            onClick={() => setImportTarget({ id: m.id, name: m.name })}
+                          >
+                            <Upload size={12} /> 手动导入
+                          </button>
+                          {m.downloadable && (
+                            <button
+                              type="button"
+                              className={`btn ${isDownloading ? '' : 'btn-primary'}`}
+                              style={{ height: 28, fontSize: 12 }}
+                              disabled={isDownloading}
+                              onClick={() => void startDownload(m.id)}
+                            >
+                              {isDownloading ? (
+                                <>
+                                  <span className="spin-ring" /> {pct}%
+                                </>
+                              ) : isError ? (
+                                <>
+                                  <RefreshCw size={12} /> 重试
+                                </>
+                              ) : (
+                                <>
+                                  <Download size={12} /> 一键下载
+                                </>
+                              )}
+                            </button>
+                          )}
+                        </>
                       )}
                     </div>
                   </div>
@@ -309,16 +312,11 @@ export const ModelsPage: React.FC = () => {
           )}
         </div>
       </div>
-      <ModelImportModal
-        open={showImport}
-        defaultEngine="uvr5"
-        onClose={() => setShowImport(false)}
-        onImported={async ({ engine }) => {
-          await handleReload();
-          if (engine === 'rvc') {
-            navigate('/voices');
-          }
-        }}
+      <BaseModelImportModal
+        modelId={importTarget?.id ?? null}
+        modelName={importTarget?.name}
+        onClose={() => setImportTarget(null)}
+        onUpdated={handleReload}
       />
     </div>
   );
