@@ -1535,33 +1535,67 @@ export const ProjectWorkbenchPage: React.FC = () => {
 
               <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: 10 }}>
                 <div className="studio-panel" style={{ padding: '9px 12px' }}>
-                  <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>Seed-VC 推理权重</div>
-                  <select className="field-select" value={seedModel} onChange={(e) => setSeedModel(e.target.value)}>
-                    {seedModels.length > 0 ? (
-                      seedModels.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name}
-                        </option>
-                      ))
-                    ) : (
-                      <>
-                        <option value="seedvc-base-f0">Seed-VC Whisper Base F0（歌声 F0 推荐）</option>
-                        <option value="seedvc-small-wavenet">Seed-VC Whisper Small</option>
-                      </>
-                    )}
-                  </select>
+                  <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>
+                    {conversionEngine === 'rvc' ? 'RVC .pth 音色模型' : 'Seed-VC 推理权重'}
+                  </div>
+                  {conversionEngine === 'rvc' ? (
+                    <select className="field-select" value={rvcModel} onChange={(e) => setRvcModel(e.target.value)}>
+                      {rvcModels.length > 0 ? (
+                        rvcModels.map((m) => (
+                          <option key={m.id} value={m.id}>{m.name}</option>
+                        ))
+                      ) : (
+                        <option value="">请先把 .pth 模型放入 models/downloads/rvc</option>
+                      )}
+                    </select>
+                  ) : (
+                    <select className="field-select" value={seedModel} onChange={(e) => setSeedModel(e.target.value)}>
+                      {seedModels.length > 0 ? (
+                        seedModels.map((m) => (
+                          <option key={m.id} value={m.id}>{m.name}</option>
+                        ))
+                      ) : (
+                        <>
+                          <option value="seedvc-base-f0">Seed-VC Whisper Base F0（歌声 F0 推荐）</option>
+                          <option value="seedvc-small-wavenet">Seed-VC Whisper Small</option>
+                        </>
+                      )}
+                    </select>
+                  )}
                 </div>
-                <label className="studio-panel" style={{ padding: '10px 13px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }}>
-                  <span style={{ fontSize: 12.5 }}>自动音高匹配（Auto F0）</span>
-                  <input type="checkbox" checked={autoF0} onChange={(e) => setAutoF0(e.target.checked)} />
-                </label>
+                {conversionEngine === 'rvc' ? (
+                  <div className="studio-panel" style={{ padding: '9px 12px' }}>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>F0 基频算法</div>
+                    <select className="field-select" value={rvcF0Method} onChange={(e) => setRvcF0Method(e.target.value as typeof rvcF0Method)}>
+                      <option value="rmvpe">RMVPE（歌声推荐）</option>
+                      <option value="crepe">CREPE（高精度）</option>
+                      <option value="harvest">Harvest</option>
+                      <option value="pm">PM</option>
+                    </select>
+                  </div>
+                ) : (
+                  <label className="studio-panel" style={{ padding: '10px 13px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }}>
+                    <span style={{ fontSize: 12.5 }}>自动音高匹配（Auto F0）</span>
+                    <input type="checkbox" checked={autoF0} onChange={(e) => setAutoF0(e.target.checked)} />
+                  </label>
+                )}
               </div>
 
               <div className="studio-well" style={{ padding: '14px 12px', display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 10 }}>
-                <RotaryKnob label="扩散步数" value={stepsCount} min={10} max={100} step={5} unit=" 步" accent="cyan" onChange={setStepsCount} />
                 <RotaryKnob label="半音升降" value={pitchShift} min={-12} max={12} step={1} unit=" 半音" accent="amber" onChange={setPitchShift} />
-                <RotaryKnob label="语速缩放" value={lengthAdjust} min={0.7} max={1.3} step={0.05} unit="×" accent="violet" onChange={setLengthAdjust} />
-                <RotaryKnob label="引导强度 CFG" value={cfgRate} min={0} max={1.5} step={0.05} accent="cyan" onChange={setCfgRate} />
+                {conversionEngine === 'rvc' ? (
+                  <>
+                    <RotaryKnob label="Index Rate" value={rvcIndexRate} min={0} max={1} step={0.05} accent="violet" formatValue={(v) => v.toFixed(2)} onChange={setRvcIndexRate} />
+                    <RotaryKnob label="清辅音保护" value={rvcProtect} min={0} max={0.5} step={0.01} accent="cyan" formatValue={(v) => v.toFixed(2)} onChange={setRvcProtect} />
+                    <RotaryKnob label="索引文件" value={rvcIndexModel ? 1 : 0} min={0} max={1} step={1} accent="amber" formatValue={() => (rvcIndexModel ? '已启用' : '自动')} onChange={() => setRvcIndexModel(rvcIndexModel ? '' : rvcModel)} />
+                  </>
+                ) : (
+                  <>
+                    <RotaryKnob label="扩散步数" value={stepsCount} min={10} max={100} step={5} unit=" 步" accent="cyan" onChange={setStepsCount} />
+                    <RotaryKnob label="语速缩放" value={lengthAdjust} min={0.7} max={1.3} step={0.05} unit="×" accent="violet" onChange={setLengthAdjust} />
+                    <RotaryKnob label="引导强度 CFG" value={cfgRate} min={0} max={1.5} step={0.05} accent="cyan" onChange={setCfgRate} />
+                  </>
+                )}
               </div>
 
               {/* Snippet Preview Bar */}
@@ -1612,7 +1646,7 @@ export const ProjectWorkbenchPage: React.FC = () => {
                     type="button"
                     className="btn"
                     style={{ height: 26, fontSize: 12 }}
-                    disabled={!artifacts.vocals || !artifacts.reference || Boolean(busyAction)}
+                    disabled={!artifacts.vocals || (conversionEngine === 'seedvc' && !artifacts.reference) || Boolean(busyAction)}
                     onClick={() => void handleSnippetPreview()}
                   >
                     生成试听片段（{snipLenSec}秒）
@@ -1638,12 +1672,18 @@ export const ProjectWorkbenchPage: React.FC = () => {
                 ) : (
                   <>
                     <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                      {!artifacts.vocals ? '请先完成第 02 步人声分离' : !artifacts.reference ? '请先上传或复用参考样本' : '点击开始整首 GPU 人声变换'}
+                      {!artifacts.vocals
+                        ? '请先完成第 02 步人声分离'
+                        : conversionEngine === 'seedvc' && !artifacts.reference
+                          ? '请先上传或复用参考样本'
+                          : conversionEngine === 'rvc' && !rvcModel
+                            ? '请先放入并选择 RVC .pth 音色模型'
+                            : '点击开始整首 GPU 人声变换'}
                     </span>
                     <button
                       type="button"
                       className="btn btn-accent"
-                      disabled={!artifacts.vocals || !artifacts.reference || Boolean(busyAction)}
+                      disabled={!artifacts.vocals || (conversionEngine === 'seedvc' && !artifacts.reference) || (conversionEngine === 'rvc' && !rvcModel) || Boolean(busyAction)}
                       onClick={() => void handleFullConversion()}
                     >
                       变换整首人声
