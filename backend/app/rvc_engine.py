@@ -4,6 +4,7 @@ import importlib.util
 import hashlib
 import logging
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -53,6 +54,11 @@ class RvcEngine:
             "size_bytes": 210_000_000,
             "local_dir": "base_model",
             "allow_patterns": ("hubert_base.pt", "rmvpe.pt", "rmvpe.onnx"),
+            "fallback_source": "modelscope",
+            "fallback_repo_id": "jaman21/rmvpe",
+            "fallback_local_dir": "base_model",
+            "fallback_allow_patterns": ("rmvpe.pt",),
+            "fallback_size_bytes": 181_184_272,
         }
     }
 
@@ -123,7 +129,8 @@ class RvcEngine:
                 "base_assets_available": base_ready,
                 "downloadable": True,
                 "download_source": base_download["source"],
-                "download_sources": [base_download["source"]],
+                "download_sources": [base_download["source"], base_download["fallback_source"]],
+                "download_fallback_source": base_download["fallback_source"],
                 "download_size_bytes": base_download["size_bytes"],
             }
         ]
@@ -132,6 +139,7 @@ class RvcEngine:
             item["downloadable"] = False
             item["download_source"] = None
             item["download_sources"] = []
+            item["download_fallback_source"] = None
             item["download_size_bytes"] = None
         return items
 
@@ -140,22 +148,87 @@ class RvcEngine:
             raise FileNotFoundError(f"RVC 模型需要把 .pth 文件放入 {self.model_root}，当前没有配置自动下载源: {model_id}")
 
         download = self.MODEL_DOWNLOADS[model_id]
-        download_with_fallback(
-            model_root=self.model_root,
-            primary_source=download["source"],
-            primary_steps=(
-                {
-                    "repo_id": download["repo_id"],
-                    "local_dir": download["local_dir"],
-                    "allow_patterns": download["allow_patterns"],
-                },
-            ),
-            progress_callback=progress_callback,
-        )
+        primary_error: Exception | None = None
+        try:
+            download_with_fallback(
+                model_root=self.model_root,
+                primary_source=download["source"],
+                primary_steps=(
+                    {
+                        "repo_id": download["repo_id"],
+                        "local_dir": download["local_dir"],
+                        "allow_patterns": download["allow_patterns"],
+                    },
+                ),
+                progress_callback=progress_callback,
+            )
+        except Exception as exc:
+            primary_error = exc
+
+        fallback_errors: list[str] = []
+        if not self._find_asset("hubert_base.pt"):
+            try:
+                self._download_hubert_from_huggingface(download)
+            except Exception as exc:
+                fallback_errors.append(f"Hubert: {exc}")
+        if not self._find_asset("rmvpe.pt"):
+            try:
+                self._download_rmvpe_from_modelscope(download)
+            except Exception as exc:
+                fallback_errors.append(f"RMVPE: {exc}")
+
         item = next((model for model in self.catalog_models() if model["id"] == model_id), None)
         if not item or item.get("status") != "ready":
-            raise RuntimeError("RVC 基础推理资源下载完成，但 Hubert 或 RMVPE 文件仍然缺失")
+            details = []
+            if primary_error:
+                details.append(f"主下载源失败: {primary_error}")
+            details.extend(fallback_errors)
+            detail_text = f"。{'；'.join(details)}" if details else ""
+            raise RuntimeError(f"RVC 基础推理资源下载完成，但 Hubert 或 RMVPE 文件仍然缺失{detail_text}")
         return item
+
+    def _download_hubert_from_huggingface(self, download: dict[str, Any]) -> None:
+        try:
+            from huggingface_hub import hf_hub_download
+        except ImportError as exc:
+            raise RuntimeError("Hugging Face Hub SDK is not installed in the backend environment") from exc
+
+        temporary_root = self.model_root / ".hf_downloads" / self.BASE_MODEL_ID / "hubert"
+        temporary_root.mkdir(parents=True, exist_ok=True)
+        try:
+            downloaded = hf_hub_download(
+                repo_id=download["repo_id"],
+                filename="hubert_base.pt",
+                local_dir=str(temporary_root),
+            )
+            target = self.base_model_root / "hubert_base.pt"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(downloaded, target)
+        finally:
+            shutil.rmtree(temporary_root, ignore_errors=True)
+
+    def _download_rmvpe_from_modelscope(self, download: dict[str, Any]) -> None:
+        try:
+            from modelscope import snapshot_download
+        except ImportError as exc:
+            raise RuntimeError("ModelScope SDK is not installed in the backend environment") from exc
+
+        temporary_root = self.model_root / ".modelscope_downloads" / self.BASE_MODEL_ID
+        temporary_root.mkdir(parents=True, exist_ok=True)
+        try:
+            snapshot_download(
+                download["fallback_repo_id"],
+                local_dir=str(temporary_root),
+                allow_patterns=list(download["fallback_allow_patterns"]),
+            )
+            downloaded = next(temporary_root.rglob("rmvpe.pt"), None)
+            if not downloaded or not downloaded.is_file():
+                raise FileNotFoundError("ModelScope 仓库中没有找到 rmvpe.pt")
+            target = self.base_model_root / "rmvpe.pt"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(downloaded, target)
+        finally:
+            shutil.rmtree(temporary_root, ignore_errors=True)
 
     def capabilities(self, gpu_available: bool | None = None) -> dict[str, Any]:
         runtime_available = self._runtime_available()

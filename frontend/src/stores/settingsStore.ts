@@ -65,8 +65,9 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       studioApi.listModelCatalog().catch(() => null),
       studioApi.getStoragePaths().catch(() => null),
     ]);
-    const readyCount = catalogRes ? catalogRes.filter((m) => m.status === 'ready').length : get().readyModelCount;
-    const totalCount = catalogRes ? catalogRes.length : get().totalCatalogCount;
+    const baseCatalog = catalogRes ? catalogRes.filter((m) => !(m.engine === 'rvc' && m.id !== 'rvc-base-assets')) : null;
+    const readyCount = baseCatalog ? baseCatalog.filter((m) => m.status === 'ready').length : get().readyModelCount;
+    const totalCount = baseCatalog ? baseCatalog.length : get().totalCatalogCount;
     set({
       runtime: sysRes.data,
       backendLive: sysRes.live,

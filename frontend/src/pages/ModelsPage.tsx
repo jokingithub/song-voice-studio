@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Download, FolderOpen, RefreshCw, Upload } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { ArrowRight, Download, FolderOpen, RefreshCw, Upload } from 'lucide-react';
 import { useModelStore } from '@/stores/modelStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { openFolderDesktop } from '@/utils/desktopBridge';
@@ -22,6 +23,7 @@ function formatDownloadSource(src?: string | null): string {
 }
 
 export const ModelsPage: React.FC = () => {
+  const navigate = useNavigate();
   const { models, refreshModels, startDownload } = useModelStore();
   const { probeBackend, storagePaths, runtime } = useSettingsStore();
   const rvcModelDir = `${storagePaths?.model_root || runtime.model_root || 'models/downloads'}\\rvc`;
@@ -33,9 +35,13 @@ export const ModelsPage: React.FC = () => {
     void refreshModels();
   }, [refreshModels]);
 
-  const readyCount = models.filter((m) => m.status === 'ready').length;
-  const dlCount = models.filter((m) => m.status !== 'ready' && m.downloadable).length;
-  const visible = models.filter((m) => {
+  // Separate system/base engine models from user-imported RVC voice models (which belong in 音色库)
+  const baseModels = models.filter((m) => !(m.engine === 'rvc' && m.id !== 'rvc-base-assets'));
+  const userRvcVoiceCount = models.filter((m) => m.engine === 'rvc' && m.id !== 'rvc-base-assets').length;
+
+  const readyCount = baseModels.filter((m) => m.status === 'ready').length;
+  const dlCount = baseModels.filter((m) => m.status !== 'ready' && m.downloadable).length;
+  const visible = baseModels.filter((m) => {
     if (filter === 'ready') return m.status === 'ready';
     if (filter === 'downloadable') return m.status !== 'ready' && m.downloadable;
     return true;
@@ -53,22 +59,22 @@ export const ModelsPage: React.FC = () => {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
       <div className="sub-toolbar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-          <span style={{ fontSize: 13, fontWeight: 600 }}>模型管理</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, overflow: 'hidden' }}>
+          <span style={{ fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap', flexShrink: 0 }}>模型管理</span>
           <span className="slash-sep">/</span>
-          <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-            已安装 {readyCount} / 共 {models.length} 个 · 支持 ModelScope 魔搭 / Hugging Face 一键下载完整权重与依赖
+          <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            基础推理引擎 · 已安装 {readyCount} / 共 {baseModels.length} 个
           </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
           <div className="seg">
             <button
               type="button"
               className={`seg-item ${filter === 'all' ? 'active' : ''}`}
               onClick={() => setFilter('all')}
             >
-              全部 ({models.length})
+              全部 ({baseModels.length})
             </button>
             <button
               type="button"
@@ -106,7 +112,32 @@ export const ModelsPage: React.FC = () => {
       </div>
 
       <div className="scroll-page">
-        <div style={{ maxWidth: 1180, margin: '0 auto' }}>
+        <div style={{ maxWidth: 1180, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {userRvcVoiceCount > 0 && (
+            <div
+              className="studio-panel"
+              style={{
+                padding: '10px 14px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                flexWrap: 'wrap',
+              }}
+            >
+              <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                个人导入的 <strong style={{ color: 'var(--text-primary)' }}>{userRvcVoiceCount} 个 RVC 音色模型</strong> 已归类到「音色库」，本页仅管理底层推理引擎与基础权重。
+              </span>
+              <button
+                type="button"
+                className="btn"
+                style={{ height: 26, fontSize: 11.5 }}
+                onClick={() => navigate('/voices')}
+              >
+                前往音色库管理 <ArrowRight size={12} />
+              </button>
+            </div>
+          )}
           {visible.length === 0 ? (
             <div className="studio-panel" style={{ padding: 28, textAlign: 'center', color: 'var(--text-secondary)' }}>
               {models.length === 0 ? '未检测到后端模型列表，请确认本地后端已启动。' : '当前筛选条件下没有模型。'}
@@ -280,10 +311,13 @@ export const ModelsPage: React.FC = () => {
       </div>
       <ModelImportModal
         open={showImport}
-        defaultEngine="rvc"
+        defaultEngine="uvr5"
         onClose={() => setShowImport(false)}
-        onImported={async () => {
+        onImported={async ({ engine }) => {
           await handleReload();
+          if (engine === 'rvc') {
+            navigate('/voices');
+          }
         }}
       />
     </div>
