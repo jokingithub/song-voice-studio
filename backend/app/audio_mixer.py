@@ -323,18 +323,18 @@ class AudioMixer:
         envelope_db = 20.0 * np.log10(np.maximum(envelope, 1e-7))
         threshold = float(np.quantile(envelope_db, 0.62))
         ratio = 3.0
-        gain_db = np.where(
+        reduction_db = np.where(
             envelope_db > threshold,
-            threshold + (envelope_db - threshold) / ratio - envelope_db,
+            envelope_db - threshold - (envelope_db - threshold) / ratio,
             0.0,
         ).astype(np.float32)
-        gain_db = cls._smooth_blocks(
-            gain_db,
+        reduction_db = cls._smooth_blocks(
+            reduction_db,
             block_frames / sample_rate,
             attack_seconds=0.012,
             release_seconds=0.09,
         )
-        gain = np.power(10.0, cls._expand_blocks(gain_db, audio.shape[0], block_frames) / 20.0)
+        gain = np.power(10.0, -cls._expand_blocks(reduction_db, audio.shape[0], block_frames) / 20.0)
         compressed = audio * gain[:, None]
         before = cls._rms(audio)
         after = cls._rms(compressed)
