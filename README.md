@@ -120,6 +120,8 @@ runtime/                 用户项目与运行时数据，已加入 .gitignore
 - [模型引擎集成](docs/model-integration.md)
 - [OpenAPI 契约](contracts/openapi.yaml)
 - [贡献规则](CONTRIBUTING.md)
+- [版本与发布规则](VERSIONING.md)
+- [变更日志](CHANGELOG.md)
 
 ### 贡献与维护
 

@@ -103,6 +103,10 @@ Before requesting review, confirm that:
 
 Maintainers may request tests, documentation, screenshots, license information, or upstream attribution. A PR with incomplete validation should not be marked ready.
 
+## Versioning and releases
+
+The project uses Semantic Versioning and follows the [Versioning and Releases](VERSIONING.en.md) policy. Release work must update `VERSION`, both changelogs, and the frontend and backend version fields. Stable releases use an immutable `vMAJOR.MINOR.PATCH` tag and a GitHub Release.
+
 ## Contribution licensing
 
 By submitting a PR, you confirm that you have the right to submit the material and agree that your contribution is distributed under this repository's [Learning and Research Use License](LICENSE). Third-party code, models, datasets, audio, fonts, and images must retain their original licenses and be identified in the PR.

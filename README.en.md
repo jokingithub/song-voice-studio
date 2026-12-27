@@ -89,6 +89,8 @@ runtime/                 User projects and runtime data, ignored by Git
 - [Model integration](docs/model-integration.md)
 - [OpenAPI contract](contracts/openapi.yaml)
 - [Contribution guide](CONTRIBUTING.en.md)
+- [Versioning and Releases](VERSIONING.en.md)
+- [Changelog](CHANGELOG.en.md)
 
 ### Contributing
 
