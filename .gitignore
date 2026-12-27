@@ -33,6 +33,12 @@ runtime/*.sqlite
 runtime/*.sqlite3
 runtime/*.db
 runtime/*.png
+runtime/user_config.json
+
+# Desktop packaging build artifacts
+packaging/stage/
+apps/desktop/src-tauri/target/
+apps/desktop/node_modules/
 *.wav
 *.mp3
 *.flac

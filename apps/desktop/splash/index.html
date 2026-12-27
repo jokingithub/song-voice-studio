@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>声音研究中心</title>
+    <style>
+      :root { color-scheme: dark; }
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        background: #0a0a0c;
+        color: #ededf0;
+        font-family: 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei UI', sans-serif;
+        display: grid;
+        place-items: center;
+        user-select: none;
+        overflow: hidden;
+      }
+      .card {
+        width: 380px;
+        padding: 28px 26px;
+        border-radius: 10px;
+        background: #121216;
+        border: 1px solid #22222a;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+        text-align: center;
+      }
+      .title {
+        font-size: 16px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+      }
+      .sub {
+        font-size: 12.5px;
+        color: #92929e;
+        line-height: 1.5;
+      }
+      .bar {
+        width: 100%;
+        height: 3px;
+        border-radius: 99px;
+        background: #1f1f26;
+        overflow: hidden;
+        position: relative;
+      }
+      .bar::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        width: 38%;
+        background: linear-gradient(90deg, transparent, #d99b43, transparent);
+        animation: slide 1.4s ease-in-out infinite;
+      }
+      @keyframes slide {
+        0% { transform: translateX(-100%); }
+        100% { transform: translateX(360%); }
+      }
+      .err {
+        display: none;
+        width: 100%;
+        padding: 10px 12px;
+        border-radius: 6px;
+        background: rgba(224, 108, 117, 0.12);
+        border: 1px solid rgba(224, 108, 117, 0.35);
+        color: #f0959c;
+        font-size: 12px;
+        text-align: left;
+        word-break: break-word;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div class="title">声音研究中心</div>
+      <div id="statusText" class="sub">正在启动本地音频引擎与 GPU 硬件检测…</div>
+      <div id="bar" class="bar"></div>
+      <div id="errBox" class="err"></div>
+    </div>
+    <script>
+      window.__svsSplashError = function (msg) {
+        document.getElementById('statusText').textContent = '本地推理服务未能启动';
+        document.getElementById('bar').style.display = 'none';
+        var box = document.getElementById('errBox');
+        box.style.display = 'block';
+        box.textContent = msg;
+      };
+    </script>
+  </body>
+</html>
