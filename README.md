@@ -25,6 +25,7 @@
 | 歌曲分离 | 使用 audio-separator 调用 BS-RoFormer 或 UVR-MDX-NET，提取人声与伴奏 |
 | 音色转换 | 使用 Seed-VC 参考音频转换已唱人声，支持试听片段和正式转换 |
 | RVC 音色转换 | 使用本地 .pth / .index 音色模型转换已分离人声，支持 RMVPE、CREPE、Harvest 和 PM |
+| RVC 实时变声 | 使用本地 RVC 音色模型处理麦克风分块音频，支持噪声门、音高偏移、索引比例和虚拟声卡输出 |
 | 本地配音 | 使用 CosyVoice3 完成零样本声音复刻、跨语种复刻和带指令配音 |
 | 混音导出 | 统一采样率、对齐人声与伴奏，支持 standard、natural、clear、soft 预设 |
 | 实时链路 | 通过 WebSocket 传输 float32 单声道音频，提供实时能力探测接口 |

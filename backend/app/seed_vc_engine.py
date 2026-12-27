@@ -444,7 +444,11 @@ class SeedVcEngine:
             "python_available": python_available,
             "gpu_required": True,
             "supported_sample_rates": [16000, 22050, 44100, 48000],
-            "default_block_ms": 180,
+            # The experimental Whisper Small fallback is substantially slower
+            # than the XLSR Tiny real-time checkpoint. Give it enough budget to
+            # avoid building a backlog on the default GPU while keeping the
+            # dedicated model at the lower-latency setting.
+            "default_block_ms": 280 if mode == "experimental_fallback" else 180,
             "default_crossfade_ms": 40,
         }
 

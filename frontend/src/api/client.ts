@@ -14,6 +14,7 @@ import type {
   ReferenceVaultItem,
   RuntimeInfo,
   RuntimeMode,
+  RvcRuntimeStatus,
   SeparationParams,
   StoragePathsResponse,
   TtsCapabilities,
@@ -170,6 +171,18 @@ export class StudioApiClient {
     return res.json();
   }
 
+  async cancelModelDownload(modelId: string, jobId?: string | null): Promise<ModelDownloadJob> {
+    const url = jobId
+      ? `${this.baseUrl}/api/v1/models/downloads/${encodeURIComponent(jobId)}/cancel`
+      : `${this.baseUrl}/api/v1/models/${encodeURIComponent(modelId)}/download/cancel`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: this.headers(),
+    });
+    if (!res.ok) throw await this.extractError(res, '取消模型下载失败');
+    return res.json();
+  }
+
   async importLocalModel(payload: {
     engine: 'rvc' | 'uvr5';
     name?: string;
@@ -223,11 +236,49 @@ export class StudioApiClient {
     return res.json();
   }
 
+  async getRvcRuntimeStatus(): Promise<RvcRuntimeStatus | null> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/v1/rvc/runtime`, {
+        headers: this.headers(),
+      });
+      if (!res.ok) return null;
+      return res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  async startRvcRuntimeInstall(): Promise<RvcRuntimeStatus> {
+    const res = await fetch(`${this.baseUrl}/api/v1/rvc/runtime/install`, {
+      method: 'POST',
+      headers: this.headers(),
+    });
+    if (!res.ok) throw await this.extractError(res, '启动 RVC 运行环境安装失败');
+    return res.json();
+  }
+
+  async cancelRvcRuntimeInstall(): Promise<RvcRuntimeStatus> {
+    const res = await fetch(`${this.baseUrl}/api/v1/rvc/runtime/install/cancel`, {
+      method: 'POST',
+      headers: this.headers(),
+    });
+    if (!res.ok) throw await this.extractError(res, '取消 RVC 运行环境安装失败');
+    return res.json();
+  }
+
   async getRealtimeCapabilities(): Promise<RealtimeCapabilities> {
     const res = await fetch(this.baseUrl + '/api/v1/realtime/capabilities', {
       headers: this.headers(),
     });
     if (!res.ok) throw await this.extractError(res, '获取实时变声能力失败');
+    return res.json();
+  }
+
+  async getRvcRealtimeCapabilities(): Promise<RealtimeCapabilities> {
+    const res = await fetch(this.baseUrl + '/api/v1/realtime/rvc/capabilities', {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw await this.extractError(res, '获取 RVC 实时变声能力失败');
     return res.json();
   }
 

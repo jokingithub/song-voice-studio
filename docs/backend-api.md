@@ -131,7 +131,7 @@ RVC 请求示例：
   "index_model_id": "my_voice",
   "f0_method": "rmvpe",
   "pitch_shift": 0,
-  "index_rate": 0.75,
+  "index_rate": 0.0,
   "protect": 0.33
 }
 ~~~
@@ -313,9 +313,10 @@ WebSocket /api/v1/realtime/seedvc
   "channels": 1,
   "block_ms": 180,
   "crossfade_ms": 40,
-  "diffusion_steps": 8,
+  "diffusion_steps": 6,
   "inference_cfg_rate": 0.7,
   "max_prompt_length": 3.0,
+  "adaptive_diffusion": true,
   "fp16": true
 }
 ~~~
@@ -337,6 +338,42 @@ WebSocket /api/v1/realtime/seedvc
 发送 {"type":"stop"} 结束会话。实时接口使用 Seed-VC 上游的流式分块推理、参考音频缓存和 SOLA 拼接，离线项目转换接口不会复用这个会话。
 
 当未安装 XLSR Tiny 专用实时权重时，能力接口会返回 mode=experimental_fallback 并选择 seedvc-small-wavenet。此模式仍使用常驻 worker 和同一 WebSocket 协议，但后端会自动关闭 FP16 以兼容回退权重，实际是否达到直播级延迟需要在目标 GPU 上测量。
+
+## RVC 实时变声
+
+RVC 实时会话直接使用模型目录中的 .pth 音色模型，不需要 reference artifact。能力和可用音色模型可以通过下面的接口查询。
+
+~~~http
+GET /api/v1/realtime/rvc/capabilities
+GET /api/v1/models?engine=rvc
+~~~
+
+实时会话使用下面的 WebSocket 地址。RVC 与 Seed-VC 共用单个本地实时会话锁。
+
+~~~text
+WebSocket /api/v1/realtime/rvc
+~~~
+
+连接后先发送启动 JSON。音频块使用单声道 float32 little-endian，浏览器会按 sample_rate 和 block_ms 分块发送。RVC worker 会保留上下文窗口，逐块调用 RVC 推理并返回同长度的音频块。
+
+~~~json
+{
+  "type": "start",
+  "voice_model_id": "FeiyuVoice-RVC-v2__FeiyuVoice-RVC-v2",
+  "sample_rate": 16000,
+  "channels": 1,
+  "block_ms": 160,
+  "crossfade_ms": 0,
+  "context_ms": 800,
+  "right_context_ms": 40,
+  "f0_method": "rmvpe",
+  "pitch_shift": 0,
+  "index_rate": 0.75,
+  "protect": 0.33
+}
+~~~
+
+服务端返回 ready JSON 后即可发送音频块。每个输入块会对应一个二进制输出块，之后会跟随一条 metrics JSON。RVC 实时推理使用独立的 SONG_VOICE_RVC_PYTHON 环境，并复用 RVC 基础资源目录中的 Hubert 与 RMVPE 文件。
 
 ## 取消任务
 

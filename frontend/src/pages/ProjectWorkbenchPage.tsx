@@ -1565,11 +1565,11 @@ export const ProjectWorkbenchPage: React.FC = () => {
                     <span className={`status-dot ${rvcRuntimeOk && rvcBaseAssetsOk && rvcModels.length > 0 ? 'green' : ''}`} />
                     {!rvcBaseAssetsOk ? (
                       <span style={{ color: 'var(--accent-amber)' }}>
-                        缺少 RVC 基础推理资源（Hubert + RMVPE），请先在「模型管理」一键下载
+                        缺少 RVC 基础推理资源（Hubert + RMVPE），请先在「模型管理」一键下载或手动导入
                       </span>
                     ) : !rvcRuntimeOk ? (
                       <span style={{ color: '#f0959c' }}>
-                        未检测到 RVC 独立 Python 环境（rvc-python），请检查后端安装说明
+                        未检测到 RVC 独立 Python 环境（rvc-python），可前往「模型管理」一键安装
                       </span>
                     ) : rvcModels.length === 0 ? (
                       <span style={{ color: 'var(--text-secondary)' }}>
@@ -1582,14 +1582,14 @@ export const ProjectWorkbenchPage: React.FC = () => {
                     )}
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    {!rvcBaseAssetsOk && (
+                    {(!rvcBaseAssetsOk || !rvcRuntimeOk) && (
                       <button
                         type="button"
                         className="btn btn-primary"
                         style={{ height: 24, padding: '0 9px', fontSize: 11.5 }}
-                        onClick={() => navigate('/models')}
+                        onClick={() => navigate('/models?category=rvc')}
                       >
-                        前往下载基础资源
+                        {!rvcRuntimeOk ? '前往一键安装环境' : '前往补齐基础资源'}
                       </button>
                     )}
                     <button

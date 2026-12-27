@@ -1,33 +1,76 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Headphones, Mic, Power, Radio, UploadCloud } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { AlertTriangle, ArrowRight, Headphones, Mic, Power, Radio, Square, UploadCloud } from 'lucide-react';
 import { RotaryKnob } from '@/components/RotaryKnob';
 import { VuMeter } from '@/components/VuMeter';
 import { useModelStore } from '@/stores/modelStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { studioApi } from '@/api/client';
-import { SeedVcRealtimeSession } from '@/api/realtime';
-import type { ModelItem, RealtimeCapabilities, ReferenceVaultItem } from '@/types/api';
+import { RealtimeSession, RvcRealtimeSession, SeedVcRealtimeSession } from '@/api/realtime';
+import type { ModelItem, RealtimeCapabilities, ReferenceVaultItem, RvcRealtimeStartRequest } from '@/types/api';
 
 type RealtimeAudioRuntime = {
   context: AudioContext;
   stream: MediaStream;
   source: MediaStreamAudioSourceNode;
-  inputNode: ScriptProcessorNode;
+  inputNode: AudioNode;
   muteGain: GainNode;
   outputGain: GainNode;
 };
 
+const REALTIME_CAPTURE_WORKLET = `
+class RealtimeCaptureProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.chunk = new Float32Array(1024);
+    this.offset = 0;
+  }
+
+  process(inputs) {
+    const channel = inputs[0] && inputs[0][0];
+    if (!channel) return true;
+
+    let sourceOffset = 0;
+    while (sourceOffset < channel.length) {
+      const count = Math.min(channel.length - sourceOffset, this.chunk.length - this.offset);
+      this.chunk.set(channel.subarray(sourceOffset, sourceOffset + count), this.offset);
+      this.offset += count;
+      sourceOffset += count;
+      if (this.offset === this.chunk.length) {
+        const completed = this.chunk;
+        this.chunk = new Float32Array(1024);
+        this.offset = 0;
+        this.port.postMessage(completed.buffer, [completed.buffer]);
+      }
+    }
+    return true;
+  }
+}
+
+registerProcessor('song-voice-realtime-capture', RealtimeCaptureProcessor);
+`;
+
 export const RealtimePage: React.FC = () => {
+  const navigate = useNavigate();
   const { voices, addVoice } = useModelStore();
   const { runtimeMode } = useSettingsStore();
 
+  const [realtimeEngine, setRealtimeEngine] = useState<'seedvc' | 'rvc'>('seedvc');
   const [enabled, setEnabled] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [startingStage, setStartingStage] = useState('');
+  const [startingElapsedSec, setStartingElapsedSec] = useState(0);
+  const cancelStartRef = useRef(false);
   const [monitor, setMonitor] = useState(true);
   const [selectedVoice, setSelectedVoice] = useState(voices[0]?.artifact_id ?? voices[0]?.id ?? '');
   const [blockTime, setBlockTime] = useState(180);
   const [crossfade, setCrossfade] = useState(40);
-  const [diffusionSteps, setDiffusionSteps] = useState(8);
-  const [maxRefSec, setMaxRefSec] = useState(10);
+  const [rvcContextMs, setRvcContextMs] = useState(800);
+  const [diffusionSteps, setDiffusionSteps] = useState(6);
+  const [maxRefSec, setMaxRefSec] = useState(3);
+  const [rvcPitchShift, setRvcPitchShift] = useState(0);
+  const [rvcIndexRate, setRvcIndexRate] = useState(0.75);
+  const [rvcF0Method, setRvcF0Method] = useState<'rmvpe' | 'crepe' | 'harvest' | 'pm'>('rmvpe');
   const [gateEnabled, setGateEnabled] = useState(true);
   const [gateThresholdDb, setGateThresholdDb] = useState(-42);
   const [inputDb, setInputDb] = useState(-60);
@@ -47,15 +90,20 @@ export const RealtimePage: React.FC = () => {
   const [selectedOutputId, setSelectedOutputId] = useState('');
   const [capabilities, setCapabilities] = useState<RealtimeCapabilities | null>(null);
   const [realtimeModels, setRealtimeModels] = useState<ModelItem[]>([]);
+  const [rvcCapabilities, setRvcCapabilities] = useState<RealtimeCapabilities | null>(null);
+  const [rvcModels, setRvcModels] = useState<ModelItem[]>([]);
   const [selectedRealtimeModelId, setSelectedRealtimeModelId] = useState('');
   const [vaultRefs, setVaultRefs] = useState<ReferenceVaultItem[]>([]);
   const referenceInputRef = useRef<HTMLInputElement | null>(null);
   const knownReferenceIdsRef = useRef<Set<string>>(new Set());
-  const sessionRef = useRef<SeedVcRealtimeSession | null>(null);
+  const sessionRef = useRef<RealtimeSession | null>(null);
   const audioRuntimeRef = useRef<RealtimeAudioRuntime | null>(null);
   const probeRef = useRef<{ stream: MediaStream; ctx: AudioContext; timer: number } | null>(null);
   const gateEnabledRef = useRef(gateEnabled);
   const gateThresholdDbRef = useRef(gateThresholdDb);
+
+  const activeCapabilities = realtimeEngine === 'rvc' ? rvcCapabilities : capabilities;
+  const activeModels = realtimeEngine === 'rvc' ? rvcModels : realtimeModels;
 
   const stopMicProbe = () => {
     const p = probeRef.current;
@@ -112,16 +160,28 @@ export const RealtimePage: React.FC = () => {
 
   useEffect(() => {
     let disposed = false;
-    void Promise.allSettled([studioApi.getRealtimeCapabilities(), studioApi.listModels('seedvc', 'ready')]).then(
-      ([capabilityResult, modelResult]) => {
+    void Promise.allSettled([
+      studioApi.getRealtimeCapabilities(),
+      studioApi.getRvcRealtimeCapabilities(),
+      studioApi.listModels('seedvc', 'ready'),
+      studioApi.listModels('rvc'),
+    ]).then(
+      ([capabilityResult, rvcCapabilityResult, modelResult, rvcModelResult]) => {
         if (disposed) return;
         const caps = capabilityResult.status === 'fulfilled' ? capabilityResult.value : null;
         const models =
           modelResult.status === 'fulfilled' && modelResult.value
             ? modelResult.value.filter((model) => model.realtime_capable || model.id === 'seedvc-small-wavenet')
             : [];
+        const rvcCaps = rvcCapabilityResult.status === 'fulfilled' ? rvcCapabilityResult.value : null;
+        const rvcVoiceModels =
+          rvcModelResult.status === 'fulfilled' && rvcModelResult.value
+            ? rvcModelResult.value.filter((model) => model.id !== 'rvc-base-assets')
+            : [];
         setCapabilities(caps);
         setRealtimeModels(models);
+        setRvcCapabilities(rvcCaps);
+        setRvcModels(rvcVoiceModels);
         if (caps?.default_block_ms) setBlockTime(caps.default_block_ms);
         if (caps?.default_crossfade_ms) setCrossfade(caps.default_crossfade_ms);
         const preferredModelId = caps?.model_id && models.some((model) => model.id === caps.model_id)
@@ -148,6 +208,19 @@ export const RealtimePage: React.FC = () => {
       disposed = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (enabled) return;
+    const preferredModelId = activeCapabilities?.model_id && activeModels.some((model) => model.id === activeCapabilities.model_id)
+      ? activeCapabilities.model_id
+      : activeModels[0]?.id ?? '';
+    setSelectedRealtimeModelId(preferredModelId);
+    if (activeCapabilities?.default_block_ms) setBlockTime(activeCapabilities.default_block_ms);
+    if (activeCapabilities?.default_crossfade_ms) setCrossfade(activeCapabilities.default_crossfade_ms);
+    if (realtimeEngine === 'rvc' && activeCapabilities?.default_context_ms) {
+      setRvcContextMs(activeCapabilities.default_context_ms);
+    }
+  }, [activeCapabilities, activeModels, enabled]);
 
   useEffect(() => {
     let disposed = false;
@@ -188,11 +261,25 @@ export const RealtimePage: React.FC = () => {
     await runtime.context.close();
   };
 
+  useEffect(() => {
+    if (!starting) {
+      setStartingElapsedSec(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setStartingElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [starting]);
+
   const stopRealtime = () => {
+    cancelStartRef.current = true;
     sessionRef.current?.stop();
     sessionRef.current?.close();
     sessionRef.current = null;
     void cleanupAudio();
+    setStarting(false);
+    setStartingStage('');
     setEnabled(false);
     setStatusText('已停止');
     setLatencyMs(null);
@@ -233,19 +320,32 @@ export const RealtimePage: React.FC = () => {
   };
 
   const startRealtime = async () => {
-    if (sessionRef.current) return;
+    if (sessionRef.current || starting) return;
     const artifactId = referenceArtifactId;
-    if (!artifactId) {
+    if (realtimeEngine === 'seedvc' && !artifactId) {
       setErrorMessage('请先上传一个 Seed-VC 参考音频');
       return;
     }
-    if (capabilities && !capabilities.available) {
-      setErrorMessage('当前后端没有可用的 Seed-VC 实时推理环境，请检查 GPU、Seed-VC 权重和专用 Python 环境');
+    if (realtimeEngine === 'rvc' && !selectedRealtimeModelId) {
+      setErrorMessage('请先选择一个 RVC 音色模型');
+      return;
+    }
+    if (activeCapabilities && !activeCapabilities.available) {
+      setErrorMessage(
+        activeCapabilities.reason ||
+          (realtimeEngine === 'rvc'
+            ? '当前后端没有可用的 RVC 实时推理环境，请检查 RVC Python 环境、基础资源和 .pth 音色模型'
+            : '当前后端没有可用的 Seed-VC 实时推理环境，请检查 GPU、Seed-VC 权重和专用 Python 环境'),
+      );
       setStatusText('实时引擎未就绪');
       return;
     }
+    cancelStartRef.current = false;
     setErrorMessage('');
     stopMicProbe();
+    setStarting(true);
+    setStartingElapsedSec(0);
+    setStartingStage('正在申请麦克风权限并初始化音频通道…');
     setStatusText('正在加载实时模型…');
     try {
       const context = new AudioContext({ sampleRate: 16000 });
@@ -260,6 +360,13 @@ export const RealtimePage: React.FC = () => {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: audioConstraints,
       });
+      if (cancelStartRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        await context.close();
+        setStarting(false);
+        setStartingStage('');
+        return;
+      }
       if (navigator.mediaDevices.enumerateDevices) {
         const devices = await navigator.mediaDevices.enumerateDevices();
         setInputDevices(devices.filter((device) => device.kind === 'audioinput'));
@@ -271,20 +378,25 @@ export const RealtimePage: React.FC = () => {
       if (selectedOutputId && contextWithSink.setSinkId) {
         await contextWithSink.setSinkId(selectedOutputId);
       }
-      const inputNode = context.createScriptProcessor(4096, 1, 1);
+      // Keep the capture callback below one block so a busy main thread does
+      // not add an extra quarter-second before the first frame is sent.
+      const inputBufferSize = 1024;
       const muteGain = context.createGain();
       const outputGain = context.createGain();
       muteGain.gain.value = 0;
       outputGain.gain.value = monitor ? 1 : 0;
       const source = context.createMediaStreamSource(stream);
-      const session = new SeedVcRealtimeSession();
+      const session: RealtimeSession = realtimeEngine === 'rvc'
+        ? new RvcRealtimeSession()
+        : new SeedVcRealtimeSession();
       const blockFrames = Math.round(context.sampleRate * blockTime / 1000);
-      let pending = new Float32Array(0);
+      let pending = new Float32Array(blockFrames + inputBufferSize);
+      let pendingLength = 0;
       let nextOutputTime = 0;
       let holdBlocks = 0;
+      let lastMeterUpdate = 0;
 
-      inputNode.onaudioprocess = (event) => {
-        const input = event.inputBuffer.getChannelData(0);
+      const processInput = (input: Float32Array) => {
         let rawSq = 0;
         let peak = 0;
         for (const sample of input) {
@@ -293,15 +405,23 @@ export const RealtimePage: React.FC = () => {
         }
         const rawRms = Math.sqrt(rawSq / Math.max(1, input.length));
         const curDb = Math.max(-60, Math.min(0, 20 * Math.log10(Math.max(rawRms, 1e-6))));
-        setInputDb(curDb);
-        setVu([Math.min(1, peak * 1.8), Math.min(1, peak * 1.6)]);
+        const now = performance.now();
+        if (now - lastMeterUpdate >= 50) {
+          lastMeterUpdate = now;
+          setInputDb(curDb);
+          setVu([Math.min(1, peak * 1.8), Math.min(1, peak * 1.6)]);
+        }
 
-        const merged = new Float32Array(pending.length + input.length);
-        merged.set(pending);
-        merged.set(input, pending.length);
+        if (pendingLength + input.length > pending.length) {
+          const expanded = new Float32Array(Math.max(pending.length * 2, pendingLength + input.length));
+          expanded.set(pending.subarray(0, pendingLength));
+          pending = expanded;
+        }
+        pending.set(input, pendingLength);
+        pendingLength += input.length;
         let offset = 0;
-        while (merged.length - offset >= blockFrames) {
-          const block = merged.slice(offset, offset + blockFrames);
+        while (pendingLength - offset >= blockFrames) {
+          const block = pending.subarray(offset, offset + blockFrames);
           offset += blockFrames;
 
           let bSq = 0;
@@ -325,22 +445,87 @@ export const RealtimePage: React.FC = () => {
             nextOutputTime = 0;
           }
         }
-        pending = merged.slice(offset);
+        if (offset > 0) {
+          pending.copyWithin(0, offset, pendingLength);
+          pendingLength -= offset;
+        }
       };
 
+      let inputNode: AudioNode;
+      if (context.audioWorklet) {
+        const workletUrl = URL.createObjectURL(
+          new Blob([REALTIME_CAPTURE_WORKLET], { type: 'application/javascript' }),
+        );
+        try {
+          await context.audioWorklet.addModule(workletUrl);
+          const workletNode = new AudioWorkletNode(context, 'song-voice-realtime-capture', {
+            numberOfInputs: 1,
+            numberOfOutputs: 1,
+            outputChannelCount: [1],
+          });
+          workletNode.port.onmessage = (event: MessageEvent<ArrayBuffer | Float32Array>) => {
+            const payload = event.data;
+            if (payload instanceof ArrayBuffer) {
+              processInput(new Float32Array(payload));
+            } else if (payload instanceof Float32Array) {
+              processInput(payload);
+            }
+          };
+          inputNode = workletNode;
+        } catch {
+          const scriptNode = context.createScriptProcessor(inputBufferSize, 1, 1);
+          scriptNode.onaudioprocess = (event) => {
+            processInput(event.inputBuffer.getChannelData(0));
+          };
+          inputNode = scriptNode;
+        } finally {
+          URL.revokeObjectURL(workletUrl);
+        }
+      } else {
+        const scriptNode = context.createScriptProcessor(inputBufferSize, 1, 1);
+        scriptNode.onaudioprocess = (event) => {
+          processInput(event.inputBuffer.getChannelData(0));
+        };
+        inputNode = scriptNode;
+      }
+
+      const sessionRequest = realtimeEngine === 'rvc'
+        ? {
+            type: 'start' as const,
+            voice_model_id: selectedRealtimeModelId,
+            sample_rate: context.sampleRate,
+            channels: 1 as const,
+            block_ms: blockTime,
+            crossfade_ms: 0,
+            context_ms: rvcContextMs,
+            right_context_ms: 40,
+            f0_method: rvcF0Method,
+            pitch_shift: rvcPitchShift,
+            index_rate: rvcIndexRate,
+            protect: 0.33,
+          } satisfies RvcRealtimeStartRequest
+        : {
+            type: 'start' as const,
+            reference_artifact_id: artifactId as string,
+            voice_model_id: selectedRealtimeModelId || capabilities?.model_id || undefined,
+            sample_rate: context.sampleRate,
+            channels: 1 as const,
+            block_ms: blockTime,
+            crossfade_ms: crossfade,
+            diffusion_steps: diffusionSteps,
+            max_prompt_length: maxRefSec,
+            fp16: true,
+            adaptive_diffusion: true,
+          };
+
+      setStartingStage(
+        realtimeEngine === 'rvc'
+          ? '正在将 HuBERT / RMVPE 与 RVC 音色模型加载到显存并预热（首次约 15–25 秒）…'
+          : '正在加载 Seed-VC 实时权重并预热首帧推理缓存（首次约 8–15 秒）…',
+      );
+
       session.connect(
-        {
-          type: 'start',
-          reference_artifact_id: artifactId,
-          voice_model_id: selectedRealtimeModelId || capabilities?.model_id || undefined,
-          sample_rate: context.sampleRate,
-          channels: 1,
-          block_ms: blockTime,
-          crossfade_ms: crossfade,
-          diffusion_steps: diffusionSteps,
-          max_prompt_length: maxRefSec,
-          fp16: true,
-        },
+        sessionRequest,
         {
           onAudio: (audio) => {
             if (context.state === 'closed' || audio.length === 0) return;
@@ -361,9 +546,11 @@ export const RealtimePage: React.FC = () => {
               const metrics = event as { inference_ms?: number };
               const inference = metrics.inference_ms ?? 0;
               setInferMs(inference);
-              setLatencyMs(Math.round(blockTime + crossfade + inference));
+              setLatencyMs(Math.round(blockTime + (realtimeEngine === 'rvc' ? 0 : crossfade) + inference));
             } else if (event.type === 'error') {
-              setErrorMessage(String(event.message ?? 'Seed-VC 实时推理失败'));
+              setStarting(false);
+              setStartingStage('');
+              setErrorMessage(String(event.message ?? (realtimeEngine === 'rvc' ? 'RVC 实时推理失败' : 'Seed-VC 实时推理失败')));
               setStatusText('实时推理失败');
               setEnabled(false);
               session.close();
@@ -373,16 +560,31 @@ export const RealtimePage: React.FC = () => {
           },
         },
       ).then((ready) => {
+        if (cancelStartRef.current) {
+          session.stop();
+          session.close();
+          sessionRef.current = null;
+          void cleanupAudio();
+          setStarting(false);
+          setStartingStage('');
+          return;
+        }
+        setStarting(false);
+        setStartingStage('');
         setEnabled(true);
         const modeLabel = ready.mode === 'experimental_fallback' ? '实验回退' : '实时';
         const precisionLabel = ready.fp16 === false ? 'FP32' : 'FP16';
-        setStatusText(modeLabel + ' · ' + ready.model_id + ' · ' + precisionLabel);
-        setLatencyMs(blockTime + crossfade);
+        setStatusText((realtimeEngine === 'rvc' ? 'RVC' : 'Seed-VC') + ' · ' + modeLabel + ' · ' + ready.model_id + (realtimeEngine === 'rvc' ? '' : ' · ' + precisionLabel));
+        setLatencyMs(blockTime + (realtimeEngine === 'rvc' ? 0 : crossfade));
       }).catch((error) => {
-        setErrorMessage(error instanceof Error ? error.message : '实时会话启动失败');
+        setStarting(false);
+        setStartingStage('');
+        if (!cancelStartRef.current) {
+          setErrorMessage(error instanceof Error ? error.message : '实时会话启动失败');
+          setStatusText('启动失败');
+        }
         session.close();
         sessionRef.current = null;
-        setStatusText('启动失败');
         void cleanupAudio();
       });
 
@@ -393,8 +595,12 @@ export const RealtimePage: React.FC = () => {
       audioRuntimeRef.current = { context, stream, source, inputNode, muteGain, outputGain };
       sessionRef.current = session;
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : '无法启动麦克风或实时会话');
-      setStatusText('启动失败');
+      setStarting(false);
+      setStartingStage('');
+      if (!cancelStartRef.current) {
+        setErrorMessage(error instanceof Error ? error.message : '无法启动麦克风或实时会话');
+        setStatusText('启动失败');
+      }
       void cleanupAudio();
     }
   };
@@ -410,25 +616,120 @@ export const RealtimePage: React.FC = () => {
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
           <span style={{ fontSize: 13, fontWeight: 600 }}>实时变声</span>
           <span className="slash-sep">/</span>
-          <span className="mono" style={{ fontSize: 11, color: enabled ? 'var(--accent-emerald)' : 'var(--text-muted)' }}>
-            <Radio size={12} style={{ verticalAlign: -2, marginRight: 5 }} />
-            {statusText}
+          <span className="mono" style={{ fontSize: 11, color: enabled ? 'var(--accent-emerald)' : starting ? 'var(--accent-amber)' : 'var(--text-muted)' }}>
+            {starting ? (
+              <span className="spin-ring" style={{ width: 10, height: 10, verticalAlign: -1, marginRight: 6, color: 'var(--accent-amber)' }} />
+            ) : (
+              <Radio size={12} style={{ verticalAlign: -2, marginRight: 5 }} />
+            )}
+            {starting ? `正在加载实时模型 (${startingElapsedSec}s)…` : statusText}
           </span>
         </div>
 
-        <button
-          type="button"
-          className={enabled ? 'btn btn-danger' : 'btn btn-primary'}
-          onClick={enabled ? stopRealtime : startRealtime}
-          style={{ height: 28, padding: '0 14px' }}
-        >
-          <Power size={13} />
-          {enabled ? '停止实时变声' : '启动实时变声'}
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div className="seg">
+            <button
+              type="button"
+              className={`seg-item ${realtimeEngine === 'seedvc' ? 'active' : ''}`}
+              disabled={enabled || starting}
+              onClick={() => setRealtimeEngine('seedvc')}
+            >
+              Seed-VC 实时
+            </button>
+            <button
+              type="button"
+              className={`seg-item ${realtimeEngine === 'rvc' ? 'active' : ''}`}
+              disabled={enabled || starting}
+              onClick={() => setRealtimeEngine('rvc')}
+            >
+              RVC 实时
+            </button>
+          </div>
+          {starting ? (
+            <>
+              <button
+                type="button"
+                className="btn"
+                disabled
+                style={{
+                  height: 28,
+                  padding: '0 12px',
+                  borderColor: 'rgba(217,155,67,0.45)',
+                  color: 'var(--accent-amber)',
+                }}
+              >
+                <span className="spin-ring" style={{ width: 11, height: 11, color: 'var(--accent-amber)' }} />
+                模型加载中 ({startingElapsedSec}s)
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger-soft"
+                onClick={stopRealtime}
+                style={{ height: 28, padding: '0 10px' }}
+              >
+                <Square size={11} /> 取消
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className={enabled ? 'btn btn-danger' : 'btn btn-primary'}
+              onClick={enabled ? stopRealtime : startRealtime}
+              style={{ height: 28, padding: '0 14px' }}
+            >
+              <Power size={13} />
+              {enabled ? '停止实时变声' : '启动实时变声'}
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="scroll-page">
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 1240, margin: '0 auto' }}>
+
+      {starting && (
+        <div
+          className="studio-panel"
+          style={{
+            padding: '13px 16px',
+            borderColor: 'rgba(217,155,67,0.52)',
+            background: 'rgba(217,155,67,0.07)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 9,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+              <span className="spin-ring" style={{ width: 14, height: 14, color: 'var(--accent-amber)' }} />
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>
+                  正在启动 {realtimeEngine === 'rvc' ? 'RVC' : 'Seed-VC'} 实时变声…
+                </div>
+                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>
+                  {startingStage || '正在加载模型并预热推理引擎，请稍候…'}
+                </div>
+              </div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
+              <span className="mono" style={{ fontSize: 12, color: 'var(--accent-amber)', fontWeight: 600 }}>
+                已耗时 {startingElapsedSec} 秒
+              </span>
+              <button
+                type="button"
+                className="btn btn-danger-soft"
+                style={{ height: 26, padding: '0 10px', fontSize: 11.5 }}
+                onClick={stopRealtime}
+              >
+                <Square size={10} /> 取消启动
+              </button>
+            </div>
+          </div>
+          <div className="indeterminate-track">
+            <div className="indeterminate-bar" />
+          </div>
+        </div>
+      )}
 
       {errorMessage && (
         <div
@@ -468,7 +769,7 @@ export const RealtimePage: React.FC = () => {
           }}
         >
           <AlertTriangle size={17} />
-          单块推理耗时 ({inferMs} ms) 已超出分块时长 ({blockTime} ms)，请调低扩散步数或增大分块时长避免爆音。
+          单块推理耗时 ({inferMs} ms) 已超出分块时长 ({blockTime} ms)，请降低推理负载或增大分块时长避免爆音。
         </div>
       )}
 
@@ -508,34 +809,53 @@ export const RealtimePage: React.FC = () => {
           </div>
 
           <div className="studio-well" style={{ padding: 12, minWidth: 0 }}>
-            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 6 }}>实时模型</div>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 6 }}>
+              {realtimeEngine === 'rvc' ? 'RVC 音色模型' : 'Seed-VC 实时模型'}
+            </div>
             <select
               className="field-select"
               value={selectedRealtimeModelId}
               onChange={(event) => setSelectedRealtimeModelId(event.target.value)}
-              disabled={enabled || realtimeModels.length === 0}
-              style={{ opacity: enabled || realtimeModels.length === 0 ? 0.65 : 1 }}
+              disabled={enabled || starting || activeModels.length === 0}
+              style={{ opacity: enabled || starting || activeModels.length === 0 ? 0.65 : 1 }}
             >
-              {realtimeModels.length === 0 ? (
-                <option value="">暂无可用实时模型</option>
+              {activeModels.length === 0 ? (
+                <option value="">{realtimeEngine === 'rvc' ? '暂无可用 RVC 音色模型' : '暂无可用实时模型'}</option>
               ) : (
-                realtimeModels.map((model) => {
+                activeModels.map((model) => {
                   const modeLabel = model.realtime_mode === 'experimental_fallback' ? '实验回退' : '实时';
                   const rateLabel = model.sample_rate ? ' · ' + model.sample_rate / 1000 + ' kHz' : '';
                   return (
                     <option key={model.id} value={model.id}>
-                      {model.name} · {modeLabel}{rateLabel}
+                      {model.name}{realtimeEngine === 'seedvc' ? ' · ' + modeLabel + rateLabel : ''}
                     </option>
                   );
                 })
               )}
             </select>
             <div className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)', marginTop: 6 }}>
-              会话启动时会把这里选择的模型 ID 发送给后端
+              {realtimeEngine === 'rvc' ? '实时转换直接使用所选 .pth 音色模型，无需参考音频' : '会话启动时会把这里选择的模型 ID 发送给后端'}
             </div>
+            {realtimeEngine === 'rvc' && rvcCapabilities && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
+                <span className="mono" style={{ fontSize: 10.5, color: rvcCapabilities.available ? '#34d399' : '#fbbf24' }}>
+                  {rvcCapabilities.available ? '● RVC 实时引擎已就绪' : rvcCapabilities.reason || 'RVC 实时引擎未就绪'}
+                </span>
+                {!rvcCapabilities.available && (
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ height: 22, padding: '0 8px', fontSize: 11 }}
+                    onClick={() => navigate('/models?category=rvc')}
+                  >
+                    前往模型管理配置 <ArrowRight size={11} />
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
-          <div className="studio-well" style={{ padding: 12, minWidth: 0 }}>
+          {realtimeEngine === 'seedvc' && <div className="studio-well" style={{ padding: 12, minWidth: 0 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
               <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>目标参考音色（支持直接复用历史音色库）</span>
               {capabilities && (
@@ -596,7 +916,7 @@ export const RealtimePage: React.FC = () => {
                 }}
               />
             </div>
-          </div>
+          </div>}
 
           <div className="studio-well" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10, opacity: gateEnabled ? 1 : 0.6 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
@@ -670,39 +990,56 @@ export const RealtimePage: React.FC = () => {
               onChange={setBlockTime}
             />
             <RotaryKnob
-              label="交叉淡化"
-              value={crossfade}
-              min={20}
-              max={120}
-              step={10}
-              defaultValue={40}
+              label={realtimeEngine === 'rvc' ? '上下文窗口' : '交叉淡化'}
+              value={realtimeEngine === 'rvc' ? rvcContextMs : crossfade}
+              min={realtimeEngine === 'rvc' ? 400 : 20}
+              max={realtimeEngine === 'rvc' ? 1200 : 120}
+              step={realtimeEngine === 'rvc' ? 100 : 10}
+              defaultValue={realtimeEngine === 'rvc' ? 800 : 40}
               unit=" ms"
               accent="cyan"
-              onChange={setCrossfade}
+              onChange={realtimeEngine === 'rvc' ? setRvcContextMs : setCrossfade}
             />
             <RotaryKnob
-              label="扩散步数"
-              value={diffusionSteps}
-              min={4}
-              max={40}
-              step={2}
-              defaultValue={8}
-              unit=" 步"
+              label={realtimeEngine === 'rvc' ? '音高偏移' : '扩散步数'}
+              value={realtimeEngine === 'rvc' ? rvcPitchShift : diffusionSteps}
+              min={realtimeEngine === 'rvc' ? -12 : 4}
+              max={realtimeEngine === 'rvc' ? 12 : 40}
+              step={realtimeEngine === 'rvc' ? 1 : 2}
+              defaultValue={realtimeEngine === 'rvc' ? 0 : 6}
+              unit={realtimeEngine === 'rvc' ? ' 半音' : ' 步'}
               accent="violet"
-              onChange={setDiffusionSteps}
+              onChange={realtimeEngine === 'rvc' ? setRvcPitchShift : setDiffusionSteps}
             />
             <RotaryKnob
-              label="最大参考时长"
-              value={maxRefSec}
-              min={1}
-              max={15}
-              step={1}
-              defaultValue={10}
-              unit=" 秒"
+              label={realtimeEngine === 'rvc' ? '索引比例' : '最大参考时长'}
+              value={realtimeEngine === 'rvc' ? rvcIndexRate : maxRefSec}
+              min={realtimeEngine === 'rvc' ? 0 : 1}
+              max={realtimeEngine === 'rvc' ? 1 : 15}
+              step={realtimeEngine === 'rvc' ? 0.05 : 1}
+              defaultValue={realtimeEngine === 'rvc' ? 0.75 : 3}
+              unit={realtimeEngine === 'rvc' ? '' : ' 秒'}
+              formatValue={realtimeEngine === 'rvc' ? (value) => value.toFixed(2) : undefined}
               accent="cyan"
-              onChange={setMaxRefSec}
+              onChange={realtimeEngine === 'rvc' ? setRvcIndexRate : setMaxRefSec}
             />
           </div>
+          {realtimeEngine === 'rvc' && (
+            <div className="studio-well" style={{ padding: 12, minWidth: 0 }}>
+              <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 6 }}>RVC 音高提取算法</div>
+              <select
+                className="field-select"
+                value={rvcF0Method}
+                disabled={enabled || starting}
+                onChange={(event) => setRvcF0Method(event.target.value as 'rmvpe' | 'crepe' | 'harvest' | 'pm')}
+              >
+                <option value="rmvpe">RMVPE（推荐）</option>
+                <option value="crepe">CREPE</option>
+                <option value="harvest">Harvest</option>
+                <option value="pm">Parselmouth</option>
+              </select>
+            </div>
+          )}
         </div>
 
         <div className="studio-panel" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -720,9 +1057,12 @@ export const RealtimePage: React.FC = () => {
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
             <div className="studio-well" style={{ padding: 14 }}>
               <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>端到端实时延迟</div>
-              <div className="mono" style={{ fontSize: 24, fontWeight: 700, color: '#38bdf8', marginTop: 4 }}>
-                {enabled && latencyMs !== null ? latencyMs + ' ms' : '-- ms'}
+              <div className="mono" style={{ fontSize: 24, fontWeight: 700, color: starting ? 'var(--accent-amber)' : '#38bdf8', marginTop: 4 }}>
+                {starting ? `${startingElapsedSec}s` : enabled && latencyMs !== null ? latencyMs + ' ms' : '-- ms'}
               </div>
+              {starting && (
+                <div style={{ fontSize: 10.5, color: 'var(--accent-amber)', marginTop: 2 }}>正在加载模型…</div>
+              )}
             </div>
             <div className="studio-well" style={{ padding: 14 }}>
               <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>单块推理耗时</div>
@@ -731,11 +1071,11 @@ export const RealtimePage: React.FC = () => {
                 style={{
                   fontSize: 24,
                   fontWeight: 700,
-                  color: overloaded ? '#fb7185' : '#34d399',
+                  color: starting ? 'var(--accent-amber)' : overloaded ? '#fb7185' : '#34d399',
                   marginTop: 4,
                 }}
               >
-                {enabled ? `${inferMs} ms` : '-- ms'}
+                {starting ? '预热中' : enabled ? `${inferMs} ms` : '-- ms'}
               </div>
             </div>
           </div>

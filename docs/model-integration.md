@@ -56,6 +56,8 @@ input.source_audio
 
 当前运行器支持 rmvpe、crepe、harvest 和 pm，FCPE 仍需单独的推理实现。RVC 依赖通过 backend/requirements-rvc.txt 安装，避免与 Seed-VC 和主 API 环境发生版本冲突。
 
+RVC 实时变声通过 backend/realtime_rvc_worker.py 常驻加载同一套权重。WebSocket /api/v1/realtime/rvc 接收麦克风 float32 分块，worker 保留上下文窗口后逐块调用 RVC pipeline，输出等长音频块。实时页支持 RVC 与 Seed-VC 切换、RVC 音色选择、F0 方法、音高偏移和 Index Rate。
+
 ## Seed-VC 适配器
 
 输入是分离后的人声和参考音频。输出是变声人声。

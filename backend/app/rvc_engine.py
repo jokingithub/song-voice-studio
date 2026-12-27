@@ -77,6 +77,16 @@ class RvcEngine:
         self._lock = threading.Lock()
         self._runtime_probe: bool | None = None
         self._runtime_error: str | None = None
+        self._realtime_gpu_probe: bool | None = None
+
+    def reload_runtime(self, python_executable: Path | None = None) -> bool:
+        with self._lock:
+            if python_executable is not None:
+                self.python_executable = python_executable.resolve()
+            self._runtime_probe = None
+            self._runtime_error = None
+            self._realtime_gpu_probe = None
+        return self._runtime_available()
 
     def list_models(self) -> list[dict[str, Any]]:
         runtime_available = self._runtime_available()
@@ -254,6 +264,60 @@ class RvcEngine:
             "runner_path": str(self.runner_path),
             "supported_f0_methods": list(self.SUPPORTED_F0_METHODS),
         }
+
+    def realtime_capabilities(self) -> dict[str, Any]:
+        runtime_available = self._runtime_available()
+        assets_available = self._base_assets_ready()
+        models = self._model_records()
+        gpu_available = self._realtime_gpu_available() if runtime_available else False
+        selected_model = models[0]["id"] if models else None
+        reasons: list[str] = []
+        if not runtime_available:
+            reasons.append(self._runtime_error or "RVC Python 环境不可用")
+        if not assets_available:
+            reasons.append("RVC 基础推理资源缺失")
+        if not models:
+            reasons.append(f"没有找到 .pth 音色模型，请把模型放入 {self.model_root}")
+        return {
+            "available": bool(runtime_available and assets_available and models),
+            "mode": "realtime" if runtime_available and assets_available and models else "unavailable",
+            "model_id": selected_model,
+            "model_count": len(models),
+            "runtime_available": runtime_available,
+            "base_assets_available": assets_available,
+            "gpu_available": gpu_available,
+            "gpu_required": False,
+            "supported_sample_rates": [16000],
+            "default_block_ms": 160,
+            "default_crossfade_ms": 40,
+            "default_context_ms": 800,
+            "reason": "；".join(reasons) if reasons else None,
+        }
+
+    def _realtime_gpu_available(self) -> bool:
+        with self._lock:
+            if self._realtime_gpu_probe is not None:
+                return self._realtime_gpu_probe
+        try:
+            result = subprocess.run(
+                [
+                    str(self.python_executable),
+                    "-c",
+                    "import torch; print('1' if torch.cuda.is_available() else '0')",
+                ],
+                cwd=str(self.model_root),
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            available = False
+        else:
+            available = result.returncode == 0 and result.stdout.strip().splitlines()[-1:] == ["1"]
+        with self._lock:
+            self._realtime_gpu_probe = available
+        return available
 
     def validate_request(
         self,
@@ -484,6 +548,8 @@ class RvcEngine:
         self._runtime_probe = result.returncode == 0
         if not self._runtime_probe:
             detail = (result.stderr or result.stdout or "rvc-python 未安装").strip()
+            if "No module named 'rvc_python'" in detail:
+                detail = "rvc-python 未安装"
             self._runtime_error = detail[-1000:]
         return self._runtime_probe
 

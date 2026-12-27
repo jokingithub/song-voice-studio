@@ -2,6 +2,7 @@ import type {
   RealtimeMetricsEvent,
   RealtimeReadyEvent,
   RealtimeStartRequest,
+  RvcRealtimeStartRequest,
 } from '@/types/api';
 import { studioApi } from '@/api/client';
 
@@ -11,14 +12,34 @@ export interface RealtimeSessionHandlers {
   onClose?: () => void;
 }
 
-export class SeedVcRealtimeSession {
+export interface RealtimeSession {
+  connect(
+    request: RealtimeStartRequest | RvcRealtimeStartRequest,
+    handlers?: RealtimeSessionHandlers,
+  ): Promise<RealtimeReadyEvent>;
+  sendAudio(audio: Float32Array): void;
+  stop(): void;
+  close(): void;
+}
+
+class WebSocketRealtimeSession implements RealtimeSession {
   private socket: WebSocket | null = null;
   private handlers: RealtimeSessionHandlers = {};
   private ready = false;
+  private inFlightAudio = 0;
+  private queuedAudio: ArrayBuffer[] = [];
+  private readonly maxQueuedAudio = 2;
 
-  async connect(request: RealtimeStartRequest, handlers: RealtimeSessionHandlers = {}): Promise<RealtimeReadyEvent> {
+  constructor(private readonly path: string, private readonly label: string) {}
+
+  connect(
+    request: RealtimeStartRequest | RvcRealtimeStartRequest,
+    handlers: RealtimeSessionHandlers = {},
+  ): Promise<RealtimeReadyEvent> {
     this.handlers = handlers;
-    const socket = new WebSocket(studioApi.websocketUrl('/api/v1/realtime/seedvc'));
+    this.inFlightAudio = 0;
+    this.queuedAudio = [];
+    const socket = new WebSocket(studioApi.websocketUrl(this.path));
     socket.binaryType = 'arraybuffer';
     this.socket = socket;
 
@@ -38,19 +59,23 @@ export class SeedVcRealtimeSession {
           return;
         }
         this.handlers.onEvent?.(event);
+        if (event.type === 'metrics') {
+          this.inFlightAudio = Math.max(0, this.inFlightAudio - 1);
+          this.flushAudioQueue();
+        }
         if (event.type === 'ready') {
           this.ready = true;
           settled = true;
           resolve(event as unknown as RealtimeReadyEvent);
         } else if (event.type === 'error' && !settled) {
           settled = true;
-          reject(new Error(String(event.message ?? 'Seed-VC 实时会话启动失败')));
+          reject(new Error(String(event.message ?? this.label + ' 实时会话启动失败')));
         }
       };
       socket.onerror = () => {
         if (!settled) {
           settled = true;
-          reject(new Error('Seed-VC 实时 WebSocket 连接失败'));
+          reject(new Error(this.label + ' 实时 WebSocket 连接失败'));
         }
       };
       socket.onclose = () => {
@@ -59,7 +84,7 @@ export class SeedVcRealtimeSession {
         this.handlers.onClose?.();
         if (!settled) {
           settled = true;
-          reject(new Error('Seed-VC 实时会话已关闭'));
+          reject(new Error(this.label + ' 实时会话已关闭'));
         }
       };
     });
@@ -67,12 +92,36 @@ export class SeedVcRealtimeSession {
 
   sendAudio(audio: Float32Array): void {
     if (!this.socket || !this.ready || this.socket.readyState !== WebSocket.OPEN) return;
-    const copy = audio.slice();
-    this.socket.send(copy.buffer);
+    const copy = audio.slice().buffer;
+    // The server intentionally processes one frame at a time. Bounding the
+    // client-side queue prevents a slow frame from turning into seconds of
+    // stale latency. When the queue is full, keep the newest frame so the
+    // stream recovers quickly after a transient spike.
+    if (this.inFlightAudio === 0) {
+      this.sendAudioBuffer(copy);
+      return;
+    }
+    if (this.queuedAudio.length >= this.maxQueuedAudio) {
+      this.queuedAudio.shift();
+    }
+    this.queuedAudio.push(copy);
+  }
+
+  private sendAudioBuffer(buffer: ArrayBuffer): void {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return;
+    this.inFlightAudio += 1;
+    this.socket.send(buffer);
+  }
+
+  private flushAudioQueue(): void {
+    if (this.inFlightAudio > 0 || this.queuedAudio.length === 0) return;
+    const next = this.queuedAudio.shift();
+    if (next) this.sendAudioBuffer(next);
   }
 
   stop(): void {
     if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return;
+    this.queuedAudio = [];
     this.socket.send(JSON.stringify({ type: 'stop' }));
   }
 
@@ -82,5 +131,19 @@ export class SeedVcRealtimeSession {
       this.socket = null;
     }
     this.ready = false;
+    this.inFlightAudio = 0;
+    this.queuedAudio = [];
+  }
+}
+
+export class SeedVcRealtimeSession extends WebSocketRealtimeSession {
+  constructor() {
+    super('/api/v1/realtime/seedvc', 'Seed-VC');
+  }
+}
+
+export class RvcRealtimeSession extends WebSocketRealtimeSession {
+  constructor() {
+    super('/api/v1/realtime/rvc', 'RVC');
   }
 }

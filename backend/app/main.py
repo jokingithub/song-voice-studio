@@ -39,11 +39,18 @@ from .schemas import (
     ProjectCreate,
     ProjectResponse,
     RealtimeStartRequest,
+    RvcRealtimeStartRequest,
     SeparationRequest,
     TtsRequest,
 )
-from .realtime_service import RealtimeSeedVcProcess, RealtimeWorkerError
-from .rvc_engine import RvcEngine, RvcUnavailable
+from .realtime_service import (
+    RealtimeRvcProcess,
+    RealtimeSeedVcProcess,
+    RealtimeWorkerError,
+    close_idle_rvc_worker,
+)
+from .rvc_engine import RvcEngine, RvcModelNotFound, RvcUnavailable
+from .rvc_runtime_installer import RvcRuntimeInstaller
 from .seed_vc_engine import SeedVcEngine, SeedVcModelNotFound
 from .separation_service import run_separation_job
 from .tts_engine import CosyVoiceEngine
@@ -95,6 +102,12 @@ tts_engine = CosyVoiceEngine(
 model_download_manager = ModelDownloadManager(
     {"seedvc": seed_vc_engine, "rvc": rvc_engine, "cosyvoice": tts_engine, "uvr5": separation_engine}
 )
+rvc_runtime_installer = RvcRuntimeInstaller(
+    on_installed=lambda py_exe: rvc_engine.reload_runtime(py_exe),
+    get_current_python=lambda: rvc_engine.python_executable,
+    is_runtime_ready=lambda: rvc_engine._runtime_available(),
+    get_runtime_error=lambda: rvc_engine._runtime_error,
+)
 realtime_session_lock = asyncio.Lock()
 _seed_vc_device_cache: bool | None = None
 _seed_vc_device_lock = threading.Lock()
@@ -107,6 +120,11 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.on_event("shutdown")
+async def _shutdown_realtime_workers() -> None:
+    await close_idle_rvc_worker()
 
 
 def _with_download_url(artifact: dict) -> dict:
@@ -227,6 +245,7 @@ def get_system_runtime() -> dict:
     realtime = seed_vc_engine.realtime_capabilities(gpu_available=_seed_vc_device_available())
     tts = tts_engine.capabilities(gpu_available=bool(gpu["available"]))
     rvc = rvc_engine.capabilities(gpu_available=bool(gpu["available"]))
+    rvc_realtime = rvc_engine.realtime_capabilities()
     ffmpeg_path = find_ffmpeg_path()
     vram_total = gpu.get("vram_total_mb") or 0
     return {
@@ -249,6 +268,7 @@ def get_system_runtime() -> dict:
             "audio_mixing": True,
             "realtime_mic": realtime["available"],
             "seedvc_realtime": realtime["available"],
+            "rvc_realtime": rvc_realtime["available"],
             "tts": tts["available"],
             "cosyvoice_tts": tts["available"],
             "local_filesystem": True,
@@ -361,6 +381,11 @@ def cleanup_preview_cache() -> dict:
 @app.get("/api/v1/realtime/capabilities")
 def get_realtime_capabilities() -> dict:
     return seed_vc_engine.realtime_capabilities(gpu_available=_seed_vc_device_available())
+
+
+@app.get("/api/v1/realtime/rvc/capabilities")
+def get_rvc_realtime_capabilities() -> dict:
+    return rvc_engine.realtime_capabilities()
 
 
 @app.get("/api/v1/tts/capabilities")
@@ -492,6 +517,105 @@ async def realtime_seedvc(websocket: WebSocket) -> None:
             await process.close()
 
 
+@app.websocket("/api/v1/realtime/rvc")
+async def realtime_rvc(websocket: WebSocket) -> None:
+    await websocket.accept()
+    if realtime_session_lock.locked():
+        await websocket.send_json(
+            {
+                "type": "error",
+                "code": "REALTIME_SESSION_BUSY",
+                "message": "当前已有一个实时变声会话，请先停止它",
+            }
+        )
+        await websocket.close(code=1013)
+        return
+
+    process: RealtimeRvcProcess | None = None
+    try:
+        async with realtime_session_lock:
+            first_message = await websocket.receive_json()
+            request = RvcRealtimeStartRequest.model_validate(first_message)
+            capabilities = rvc_engine.realtime_capabilities()
+            if not capabilities["available"]:
+                await websocket.send_json(
+                    {
+                        "type": "error",
+                        "code": "RVC_REALTIME_UNAVAILABLE",
+                        "message": capabilities.get("reason") or "RVC 实时推理环境未就绪",
+                    }
+                )
+                await websocket.close(code=1013)
+                return
+
+            process = RealtimeRvcProcess(rvc_engine, request)
+            ready = await process.start()
+            await websocket.send_json(
+                {
+                    "type": "ready",
+                    "engine": "rvc",
+                    "model_id": process.model_id,
+                    "mode": "realtime",
+                    **ready,
+                }
+            )
+
+            while True:
+                message = await websocket.receive()
+                if message["type"] == "websocket.disconnect":
+                    break
+                if message.get("bytes") is not None:
+                    output, metrics = await process.process_frame(message["bytes"])
+                    await websocket.send_bytes(output)
+                    await websocket.send_json(metrics)
+                    continue
+                if message.get("text") is None:
+                    continue
+                try:
+                    command = json.loads(message["text"])
+                except json.JSONDecodeError:
+                    await websocket.send_json(
+                        {"type": "error", "code": "INVALID_COMMAND", "message": "实时会话命令不是有效 JSON"}
+                    )
+                    continue
+                command_type = command.get("type")
+                if command_type == "stop":
+                    await process.stop()
+                    await websocket.send_json({"type": "stopped"})
+                    break
+                if command_type == "ping":
+                    await websocket.send_json({"type": "pong"})
+                    continue
+                await websocket.send_json(
+                    {"type": "error", "code": "INVALID_COMMAND", "message": "不支持的实时会话命令"}
+                )
+    except WebSocketDisconnect:
+        pass
+    except RvcModelNotFound as exc:
+        try:
+            await websocket.send_json(
+                {"type": "error", "code": "RVC_REALTIME_MODEL_NOT_FOUND", "message": str(exc)}
+            )
+            await websocket.close(code=1008)
+        except Exception:
+            pass
+    except RealtimeWorkerError as exc:
+        try:
+            await websocket.send_json({"type": "error", "code": "REALTIME_WORKER_FAILED", "message": str(exc)})
+            await websocket.close(code=1011)
+        except Exception:
+            pass
+    except Exception as exc:
+        try:
+            await websocket.send_json({"type": "error", "code": "REALTIME_SESSION_FAILED", "message": str(exc)})
+            await websocket.close(code=1011)
+        except Exception:
+            pass
+    finally:
+        if process is not None:
+            await process.close()
+
+
 @app.get("/api/v1/models")
 def list_models(engine: str | None = None, status: str | None = None) -> dict:
     if engine == "uvr5":
@@ -534,6 +658,11 @@ def list_model_catalog(engine: str | None = None, status: str | None = None) -> 
     for item in items:
         job = latest_jobs.get(item["id"])
         if not job:
+            continue
+        if job["status"] == "cancelled":
+            item["download_job_id"] = None
+            item["download_progress"] = 0.0
+            item["download_error"] = None
             continue
         item["download_job_id"] = job["id"]
         item["download_progress"] = job["progress"]
@@ -582,6 +711,46 @@ def get_model_download(job_id: str) -> dict:
     if not job:
         raise HTTPException(status_code=404, detail="模型下载任务不存在")
     return job
+
+
+@app.post("/api/v1/models/downloads/{job_id}/cancel")
+def cancel_model_download(job_id: str) -> dict:
+    job = model_download_manager.cancel(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="模型下载任务不存在")
+    return job
+
+
+@app.post("/api/v1/models/{model_id}/download/cancel")
+def cancel_model_download_by_model(model_id: str) -> dict:
+    job = model_download_manager.cancel_by_model(model_id)
+    if not job:
+        return {
+            "id": f"idle-{model_id}",
+            "model_id": model_id,
+            "status": "cancelled",
+            "progress": 0.0,
+            "message": "当前没有进行中的下载任务",
+            "error": None,
+            "started_at": None,
+            "finished_at": None,
+        }
+    return job
+
+
+@app.get("/api/v1/rvc/runtime")
+def get_rvc_runtime_status() -> dict:
+    return rvc_runtime_installer.get_status()
+
+
+@app.post("/api/v1/rvc/runtime/install", status_code=202)
+def install_rvc_runtime() -> dict:
+    return rvc_runtime_installer.start()
+
+
+@app.post("/api/v1/rvc/runtime/install/cancel")
+def cancel_rvc_runtime_install() -> dict:
+    return rvc_runtime_installer.cancel()
 
 
 def _safe_filename(raw_name: str | None, fallback: str) -> str:
@@ -887,6 +1056,7 @@ async def import_base_model_file(
                 detail=f"文件格式不匹配：槽位 {matched['filename']} 需要 {expected_ext} 文件，但上传了 {uploaded_ext}",
             )
 
+    model_download_manager.cancel_by_model(model_id)
     await _write_upload_atomic(file, target_path)
     updated_info = _resolve_base_model_slots(model_id)
     payload = _serialize_base_model_slots(updated_info)

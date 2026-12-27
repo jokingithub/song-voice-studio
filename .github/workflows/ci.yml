@@ -15,7 +15,7 @@ jobs:
           python-version: '3.11'
       - name: Compile check backend Python files
         run: |
-          python -m py_compile backend/desktop_server.py backend/seed_vc_runner.py backend/realtime_seed_vc_worker.py backend/cosyvoice_tts_runner.py backend/rvc_runner.py backend/app/*.py
+          python -m py_compile backend/desktop_server.py backend/seed_vc_runner.py backend/realtime_seed_vc_worker.py backend/realtime_rvc_worker.py backend/cosyvoice_tts_runner.py backend/rvc_runner.py backend/app/*.py
 
   frontend-check:
     runs-on: ubuntu-latest

@@ -56,6 +56,19 @@ def main() -> None:
     parser.add_argument("--base-model-root", required=True)
     args = parser.parse_args()
 
+    import torch
+
+    # PyTorch 2.6+ defaults torch.load(..., weights_only=True), which breaks
+    # fairseq's legacy hubert_base.pt checkpoint loader unless weights_only=False.
+    _orig_torch_load = torch.load
+
+    def _compat_torch_load(*load_args, **load_kwargs):
+        if "weights_only" not in load_kwargs:
+            load_kwargs["weights_only"] = False
+        return _orig_torch_load(*load_args, **load_kwargs)
+
+    torch.load = _compat_torch_load  # type: ignore[assignment]
+
     import rvc_python
     import rvc_python.infer as infer_module
 
@@ -65,8 +78,6 @@ def main() -> None:
     infer_module.download_rvc_models = lambda _lib_dir: None
     package_root = Path(rvc_python.__file__).resolve().parent
     _prepare_base_assets(package_root, Path(args.base_model_root).resolve())
-
-    import torch
 
     device = args.device
     if device == "auto":

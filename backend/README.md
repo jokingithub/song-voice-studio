@@ -22,7 +22,7 @@ python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
 
 Seed-VC 权重和本地依赖从 models/downloads/seed-vc 读取。模型管理页通过 GET /api/v1/models/catalog 查看完整安装状态，并使用 POST /api/v1/models/{model_id}/download 下载可用模型。Seed-VC 和 CosyVoice3 首选 ModelScope，ModelScope 下载失败时自动回退到 Hugging Face。BS-RoFormer 和 UVR-MDX-NET-Inst HQ 5 使用 Hugging Face 上的精确权重文件。下载任务通过 GET /api/v1/models/downloads/{job_id} 查询进度。Seed-VC 目录会检查 checkpoint、配置、语音 tokenizer、声码器和其他运行依赖，只有完整模型才会标记为 ready。接口会优先使用项目内的 Seed-VC 虚拟环境，也可以通过 SONG_VOICE_SEED_VC_SOURCE 和 SONG_VOICE_SEED_VC_PYTHON 指定安装位置。
 
-RVC 音色模型放在 models/downloads/rvc/ 下。每个音色至少需要一个 .pth 文件，可选同名 .index 文件。模型管理页中的 rvc-base-assets 会先从 Hugging Face 下载 hubert_base.pt 和 rmvpe.pt。如果主下载源失败，Hubert 会尝试直接下载，RMVPE 会回退到魔搭 jaman21/rmvpe，文件最终放入 rvc/base_model/。RVC 推理使用独立 Python 环境，先执行 python -m pip install -r backend/requirements-rvc.txt，再通过 SONG_VOICE_RVC_PYTHON 指向该环境中的 Python。当前运行器支持 RMVPE、CREPE、Harvest 和 PM。
+RVC 音色模型放在 models/downloads/rvc/ 下。每个音色至少需要一个 .pth 文件，可选同名 .index 文件。模型管理页中的 rvc-base-assets 会先从 Hugging Face 下载 hubert_base.pt 和 rmvpe.pt。如果主下载源失败，Hubert 会尝试直接下载，RMVPE 会回退到魔搭 jaman21/rmvpe，文件最终放入 rvc/base_model/。RVC 推理使用独立 Python 环境，先执行 python -m pip install -r backend/requirements-rvc.txt，再通过 SONG_VOICE_RVC_PYTHON 指向该环境中的 Python。实时页的 RVC 模式通过 /api/v1/realtime/rvc 使用同一套模型和基础资源进行麦克风分块推理。当前运行器支持 RMVPE、CREPE、Harvest 和 PM。
 
 CosyVoice3 0.5B 权重从 models/downloads/cosyvoice/Fun-CosyVoice3-0.5B 读取。模型管理页可以从 ModelScope 的 FunAudioLLM/Fun-CosyVoice3-0.5B-2512 一键下载完整权重和 tokenizer 文件。CosyVoice 源代码放在 backend/vendor/cosyvoice，默认使用前一个本地工作目录中的 CosyVoice 虚拟环境，也可以通过 SONG_VOICE_COSYVOICE_SOURCE、SONG_VOICE_COSYVOICE_MODEL_ROOT 和 SONG_VOICE_COSYVOICE_PYTHON 覆盖。该模型支持零样本复刻、跨语种复刻和带指令的配音。每次 TTS 任务在独立 Python 进程中加载模型，避免和 Seed-VC 的依赖及显存状态互相污染。
 

@@ -169,7 +169,7 @@ export interface ModelItem {
 export interface ModelDownloadJob {
   id: string;
   model_id: string;
-  status: 'downloading' | 'completed' | 'error';
+  status: 'downloading' | 'completed' | 'error' | 'cancelled';
   progress: number;
   message?: string | null;
   error?: string | null;
@@ -194,6 +194,23 @@ export interface BaseModelFilesResponse {
   ready_count: number;
   total_count: number;
   model?: ModelItem | null;
+}
+
+export interface RvcRuntimeStatus {
+  installed: boolean;
+  status: 'not_installed' | 'installing' | 'ready' | 'error';
+  job_id?: string | null;
+  progress: number;
+  stage?: string;
+  message?: string;
+  error?: string | null;
+  python_executable?: string;
+  target_venv_dir?: string;
+  cuda_available?: boolean | null;
+  torch_version?: string | null;
+  logs?: string[];
+  started_at?: string | null;
+  finished_at?: string | null;
 }
 
 export interface VoiceProfile {
@@ -388,6 +405,11 @@ export interface RealtimeCapabilities {
   supported_sample_rates?: number[];
   default_block_ms?: number;
   default_crossfade_ms?: number;
+  default_context_ms?: number;
+  model_count?: number;
+  runtime_available?: boolean;
+  base_assets_available?: boolean;
+  gpu_available?: boolean;
   reason?: string | null;
 }
 
@@ -422,10 +444,28 @@ export interface RealtimeStartRequest {
   extra_model_context_ms?: number;
   extra_right_ms?: number;
   fp16?: boolean;
+  adaptive_diffusion?: boolean;
+}
+
+export interface RvcRealtimeStartRequest {
+  type: 'start';
+  voice_model_id: string;
+  index_model_id?: string;
+  sample_rate: number;
+  channels: 1;
+  block_ms: number;
+  crossfade_ms: number;
+  context_ms?: number;
+  right_context_ms?: number;
+  f0_method?: 'rmvpe' | 'crepe' | 'harvest' | 'pm';
+  pitch_shift?: number;
+  index_rate?: number;
+  protect?: number;
 }
 
 export interface RealtimeReadyEvent {
   type: 'ready';
+  engine?: 'seedvc' | 'rvc';
   model_id: string;
   mode: 'realtime' | 'experimental_fallback';
   sample_rate: number;
@@ -433,6 +473,9 @@ export interface RealtimeReadyEvent {
   model_sample_rate: number;
   device: string;
   fp16?: boolean;
+  diffusion_steps?: number;
+  adaptive_diffusion?: boolean;
+  context_ms?: number;
 }
 
 export interface RealtimeMetricsEvent {
@@ -442,4 +485,11 @@ export interface RealtimeMetricsEvent {
   block_ms: number;
   sample_rate: number;
   samples: number;
+  diffusion_steps?: number;
+  next_diffusion_steps?: number;
+  adaptive_diffusion?: boolean;
+  context_ms?: number;
+  hubert_ms?: number;
+  f0_ms?: number;
+  synth_ms?: number;
 }

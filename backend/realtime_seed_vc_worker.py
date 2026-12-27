@@ -159,6 +159,135 @@ def resample_audio(audio: np.ndarray, source_rate: int, target_rate: int, target
     return np.interp(target_positions, source_positions, audio).astype(np.float32)
 
 
+def _enable_cuda_fast_path(torch: Any, device: Any) -> None:
+    """Enable safe CUDA kernels for the isolated real-time worker."""
+    if device.type != "cuda":
+        return
+    # The worker owns its process and model, so these flags cannot affect the
+    # API process or another inference job. TF32 is a good fit for the
+    # convolution and transformer layers used by the real-time checkpoint.
+    torch.backends.cuda.matmul.allow_tf32 = True
+    torch.backends.cudnn.allow_tf32 = True
+    # Input lengths are fixed for a session, but enabling benchmark here makes
+    # the first warm-up select kernels for every convolution and can delay
+    # startup by tens of seconds on some NVIDIA drivers. TF32 is kept without
+    # that one-time search.
+    torch.backends.cudnn.benchmark = False
+    try:
+        torch.set_float32_matmul_precision("high")
+    except (AttributeError, RuntimeError):
+        pass
+
+
+def _install_fast_custom_infer(module: Any, torch: Any) -> None:
+    """Remove per-frame CUDA timing and logging from upstream custom_infer.
+
+    Seed-VC's GUI implementation synchronizes the GPU before and after every
+    semantic encoder call so it can display a timing label. That synchronization
+    is unnecessary for the framed worker and becomes visible as audio jitter.
+    Keep the same conversion math while avoiding the timing-only synchronizes
+    and using a no-op context for the FP32 path.
+    """
+    # torch.no_grad wraps the upstream function, so its ``__globals__`` points
+    # at PyTorch's decorator helper. The loaded module dictionary contains the
+    # actual Seed-VC globals and remains stable for the whole worker session.
+    upstream_globals = module.__dict__
+
+    # The upstream CFM keeps mutable inference caches. ``inference_mode``
+    # marks tensors as immutable and conflicts with those cache updates, while
+    # ``no_grad`` preserves the same safe allocation behavior as upstream.
+    @torch.no_grad()
+    def fast_custom_infer(
+        model_set: Any,
+        reference_wav: np.ndarray,
+        new_reference_wav_name: str,
+        input_wav_res: Any,
+        block_frame_16k: int,
+        skip_head: int,
+        skip_tail: int,
+        return_length: int,
+        diffusion_steps: int,
+        inference_cfg_rate: float,
+        max_prompt_length: float,
+        cd_difference: float = 2.0,
+    ) -> Any:
+        model, semantic_fn, vocoder_fn, campplus_model, to_mel, mel_fn_args = model_set
+        device = upstream_globals["device"]
+        fp16 = bool(upstream_globals.get("fp16", False))
+        sample_rate = mel_fn_args["sampling_rate"]
+        hop_length = mel_fn_args["hop_size"]
+
+        if (
+            upstream_globals.get("prompt_condition") is None
+            or upstream_globals.get("reference_wav_name") != new_reference_wav_name
+            or upstream_globals.get("prompt_len") != max_prompt_length
+        ):
+            prompt_len = max_prompt_length
+            reference_wav = reference_wav[: int(sample_rate * prompt_len)]
+            reference_wav_tensor = torch.from_numpy(reference_wav).to(device)
+            ori_waves_16k = upstream_globals["torchaudio"].functional.resample(
+                reference_wav_tensor, sample_rate, 16000
+            )
+            semantic_reference = semantic_fn(ori_waves_16k.unsqueeze(0))
+            feat2 = upstream_globals["torchaudio"].compliance.kaldi.fbank(
+                ori_waves_16k.unsqueeze(0),
+                num_mel_bins=80,
+                dither=0,
+                sample_frequency=16000,
+            )
+            feat2 = feat2 - feat2.mean(dim=0, keepdim=True)
+            style2 = campplus_model(feat2.unsqueeze(0))
+            mel2 = to_mel(reference_wav_tensor.unsqueeze(0))
+            target2_lengths = torch.tensor([mel2.size(2)], device=mel2.device, dtype=torch.long)
+            prompt_condition = model.length_regulator(
+                semantic_reference, ylens=target2_lengths, n_quantizers=3, f0=None
+            )[0]
+            upstream_globals["prompt_condition"] = prompt_condition
+            upstream_globals["mel2"] = mel2
+            upstream_globals["style2"] = style2
+            upstream_globals["reference_wav_name"] = new_reference_wav_name
+            upstream_globals["prompt_len"] = prompt_len
+
+        ce_dit_frame_difference = int(cd_difference * 50)
+        semantic_input = semantic_fn(input_wav_res.unsqueeze(0))
+        semantic_input = semantic_input[:, ce_dit_frame_difference:]
+        target_length = int(
+            (skip_head + return_length + skip_tail - ce_dit_frame_difference)
+            / 50
+            * sample_rate
+            // hop_length
+        )
+        target_lengths = torch.tensor([target_length], device=semantic_input.device, dtype=torch.long)
+        condition = model.length_regulator(
+            semantic_input, ylens=target_lengths, n_quantizers=3, f0=None
+        )[0]
+        mel2 = upstream_globals["mel2"]
+        cat_condition = torch.cat([upstream_globals["prompt_condition"], condition], dim=1)
+        autocast_context = (
+            torch.autocast(device_type=device.type, dtype=torch.float16)
+            if fp16
+            else contextlib.nullcontext()
+        )
+        with autocast_context:
+            vc_target = model.cfm.inference(
+                cat_condition,
+                torch.tensor([cat_condition.size(1)], device=mel2.device, dtype=torch.long),
+                mel2,
+                upstream_globals["style2"],
+                None,
+                n_timesteps=diffusion_steps,
+                inference_cfg_rate=inference_cfg_rate,
+            )
+            vc_target = vc_target[:, :, mel2.size(-1) :]
+            vc_wave = vocoder_fn(vc_target).squeeze()
+
+        output_len = return_length * sample_rate // 50
+        tail_len = skip_tail * sample_rate // 50
+        return vc_wave[-output_len - tail_len : -tail_len]
+
+    module.custom_infer = fast_custom_infer
+
+
 class StreamingSeedVc:
     def __init__(self, args: argparse.Namespace) -> None:
         import torch
@@ -174,6 +303,7 @@ class StreamingSeedVc:
             self.device = torch.device("mps")
         else:
             raise RuntimeError("Seed-VC real-time conversion requires a CUDA or Apple MPS device")
+        _enable_cuda_fast_path(torch, self.device)
 
         source_dir = Path(args.seed_vc_source).resolve()
         realtime_script = source_dir / "real-time-gui.py"
@@ -201,6 +331,7 @@ class StreamingSeedVc:
         )
         with contextlib.redirect_stdout(sys.stderr):
             self.model_set = module.load_models(model_args)
+        _install_fast_custom_infer(module, torch)
         self.model_sample_rate = int(self.model_set[-1]["sampling_rate"])
         self.stream_sample_rate = int(args.sample_rate)
         self.stream_block_frames = round(self.stream_sample_rate * args.block_ms / 1000)
@@ -211,6 +342,10 @@ class StreamingSeedVc:
         self.extra_time = args.extra_model_context_ms / 1000
         self.extra_time_right = args.extra_right_ms / 1000
         self.diffusion_steps = int(args.diffusion_steps)
+        self.requested_diffusion_steps = self.diffusion_steps
+        self.minimum_diffusion_steps = min(self.diffusion_steps, 4)
+        self.adaptive_diffusion = bool(args.adaptive_diffusion)
+        self.over_budget_streak = 0
         self.inference_cfg_rate = float(args.inference_cfg_rate)
         self.max_prompt_length = float(args.max_prompt_length)
         self.reference_audio_path = str(Path(args.reference).resolve())
@@ -228,15 +363,32 @@ class StreamingSeedVc:
         self.sola_search_frame = self.zc
         self.extra_frame = round(self.extra_time_ce * self.model_sample_rate / self.zc) * self.zc
         self.extra_frame_right = round(self.extra_time_right * self.model_sample_rate / self.zc) * self.zc
-        self.input_wav = self.torch.zeros(
+        input_context_length = (
             self.extra_frame
             + self.sola_buffer_frame
             + self.sola_search_frame
             + self.block_frame
-            + self.extra_frame_right,
-            device=self.device,
-            dtype=self.torch.float32,
+            + self.extra_frame_right
         )
+        if self.stream_sample_rate == 16000:
+            # The browser sends 16 kHz blocks. Keeping this ring at the
+            # semantic encoder's rate avoids a full GPU -> CPU -> GPU context
+            # resample on every frame.
+            self.input_wav_16k = self.torch.zeros(
+                input_context_length // self.zc * 320,
+                device=self.device,
+                dtype=self.torch.float32,
+            )
+            self.input_wav_model = None
+        else:
+            # Preserve the original path for API clients that negotiate a
+            # different stream rate.
+            self.input_wav_16k = None
+            self.input_wav_model = self.torch.zeros(
+                input_context_length,
+                device=self.device,
+                dtype=self.torch.float32,
+            )
         self.skip_head = self.extra_frame // self.zc
         self.skip_tail = self.extra_frame_right // self.zc
         self.return_length = (
@@ -257,6 +409,13 @@ class StreamingSeedVc:
             ** 2
         )
         self.fade_out_window = 1 - self.fade_in_window
+        self.sola_den_kernel = self.torch.ones(
+            1,
+            1,
+            self.sola_buffer_frame,
+            device=self.device,
+            dtype=self.torch.float32,
+        )
         self.sola_buffer = self.torch.zeros(
             self.sola_buffer_frame,
             device=self.device,
@@ -272,37 +431,46 @@ class StreamingSeedVc:
             raise ValueError(
                 f"Expected {self.stream_block_frames} samples per frame, received {audio.size}"
             )
-        model_block = resample_audio(
-            audio,
-            self.stream_sample_rate,
-            self.model_sample_rate,
-            target_length=self.block_frame,
-        )
-        self.input_wav[:-self.block_frame] = self.input_wav[self.block_frame :].clone()
-        self.input_wav[-self.block_frame :] = self.torch.from_numpy(model_block).to(self.device)
-
-        input_wav_resampled = resample_audio(
-            self.input_wav.detach().cpu().numpy(),
-            self.model_sample_rate,
-            16000,
-        )
-        input_wav_res = self.torch.from_numpy(input_wav_resampled).to(self.device)
-        started_at = time.perf_counter()
-        with contextlib.redirect_stdout(sys.stderr):
-            infer_wav = self.upstream.custom_infer(
-                self.model_set,
-                self.reference_wav,
-                self.reference_audio_path,
-                input_wav_res,
-                self.block_frame_16k,
-                self.skip_head,
-                self.skip_tail,
-                self.return_length,
-                self.diffusion_steps,
-                self.inference_cfg_rate,
-                self.max_prompt_length,
-                self.extra_time_ce - self.extra_time,
+        if self.input_wav_16k is not None:
+            self.input_wav_16k[:-self.block_frame_16k] = self.input_wav_16k[
+                self.block_frame_16k :
+            ].clone()
+            self.input_wav_16k[-self.block_frame_16k :] = self.torch.from_numpy(audio).to(self.device)
+            input_wav_res = self.input_wav_16k
+        else:
+            model_block = resample_audio(
+                audio,
+                self.stream_sample_rate,
+                self.model_sample_rate,
+                target_length=self.block_frame,
             )
+            assert self.input_wav_model is not None
+            self.input_wav_model[:-self.block_frame] = self.input_wav_model[
+                self.block_frame :
+            ].clone()
+            self.input_wav_model[-self.block_frame :] = self.torch.from_numpy(model_block).to(self.device)
+            input_wav_resampled = resample_audio(
+                self.input_wav_model.detach().cpu().numpy(),
+                self.model_sample_rate,
+                16000,
+            )
+            input_wav_res = self.torch.from_numpy(input_wav_resampled).to(self.device)
+        started_at = time.perf_counter()
+        used_diffusion_steps = self.diffusion_steps
+        infer_wav = self.upstream.custom_infer(
+            self.model_set,
+            self.reference_wav,
+            self.reference_audio_path,
+            input_wav_res,
+            self.block_frame_16k,
+            self.skip_head,
+            self.skip_tail,
+            self.return_length,
+            used_diffusion_steps,
+            self.inference_cfg_rate,
+            self.max_prompt_length,
+            self.extra_time_ce - self.extra_time,
+        )
         infer_wav = infer_wav.reshape(-1).to(device=self.device, dtype=self.torch.float32)
 
         if self.sola_buffer_frame and infer_wav.shape[0] >= self.sola_buffer_frame:
@@ -311,13 +479,7 @@ class StreamingSeedVc:
             cor_den = self.torch.sqrt(
                 self.functional.conv1d(
                     conv_input**2,
-                    self.torch.ones(
-                        1,
-                        1,
-                        self.sola_buffer_frame,
-                        device=self.device,
-                        dtype=self.torch.float32,
-                    ),
+                    self.sola_den_kernel,
                 )
                 + 1e-8
             )
@@ -342,6 +504,20 @@ class StreamingSeedVc:
             target_length=self.stream_block_frames,
         )
         elapsed_ms = (time.perf_counter() - started_at) * 1000
+        block_budget_ms = self.block_time * 1000
+        if self.adaptive_diffusion and self.frame_index >= 1:
+            if elapsed_ms > block_budget_ms * 0.9:
+                self.over_budget_streak += 1
+                if (
+                    self.over_budget_streak >= 3
+                    and self.diffusion_steps > self.minimum_diffusion_steps
+                ):
+                    self.diffusion_steps = max(
+                        self.minimum_diffusion_steps, self.diffusion_steps - 2
+                    )
+                    self.over_budget_streak = 0
+            else:
+                self.over_budget_streak = 0
         metrics = {
             "type": "metrics",
             "frame_index": self.frame_index,
@@ -349,6 +525,9 @@ class StreamingSeedVc:
             "block_ms": round(self.block_time * 1000, 1),
             "sample_rate": self.stream_sample_rate,
             "samples": self.stream_block_frames,
+            "diffusion_steps": used_diffusion_steps,
+            "next_diffusion_steps": self.diffusion_steps,
+            "adaptive_diffusion": self.adaptive_diffusion,
         }
         self.frame_index += 1
         return output_stream.astype("<f4", copy=False).tobytes(), metrics
@@ -371,6 +550,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--extra-model-context-ms", type=int, required=True)
     parser.add_argument("--extra-right-ms", type=int, required=True)
     parser.add_argument("--fp16", action="store_true")
+    parser.add_argument("--adaptive-diffusion", action="store_true")
     parser.add_argument("--gpu", type=int, default=0)
     return parser.parse_args()
 
@@ -388,6 +568,8 @@ def main() -> int:
                 "model_sample_rate": converter.model_sample_rate,
                 "model": Path(args.checkpoint).stem,
                 "device": str(converter.device),
+                "diffusion_steps": converter.requested_diffusion_steps,
+                "adaptive_diffusion": converter.adaptive_diffusion,
             },
         )
     except Exception as exc:
