@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="public/studio-preview/assets/brand-logo.jpg" alt="Song Voice Studio" width="120" />
+  <img src="frontend/public/assets/brand-logo.jpg" alt="Song Voice Studio" width="120" />
   <h1>Song Voice Studio</h1>
   <p>A local-first workspace for song vocal processing, voice conversion, and voice-over production.</p>
   <p>
@@ -13,10 +13,6 @@
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-learning%20%26%20research--commercial%20by%20permission-6B7280" alt="Learning and research use license" /></a>
   </p>
 </div>
-
-<p align="center">
-  <img src="public/studio-preview/assets/hero-studio-wave.jpg" alt="Song Voice Studio preview" width="920" />
-</p>
 
 ## English
 
@@ -68,13 +64,13 @@ Import a song
 ### Project structure
 
 ```text
-apps/                    Web and desktop entry notes
-backend/                 FastAPI, local jobs, and audio engines
+apps/desktop/            Tauri 2 Windows desktop shell (WebView2 + backend sidecar)
+backend/                 FastAPI, local jobs, audio engines, and desktop_server.py
 contracts/               OpenAPI and JSON Schema contracts
 docs/                    Product, architecture, deployment, and API docs
-frontend/                React UI and shared state
+frontend/                Unified React + TypeScript + Vite UI (Desktop & Cloud)
+packaging/               Windows NSIS installer staging and build scripts
 models/downloads/        Local model weights, ignored by Git
-public/studio-preview/   Static high-fidelity preview
 runtime/                 User projects and runtime data, ignored by Git
 ```
 

@@ -9,6 +9,27 @@ from typing import Any
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _load_dotenv_file(dotenv_path: Path) -> None:
+    """Load simple KEY=VALUE lines from local .env without overriding real env vars."""
+    try:
+        if not dotenv_path.is_file():
+            return
+        for raw_line in dotenv_path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            key = key.strip()
+            value = value.strip().strip('"').strip("'")
+            if key and key not in os.environ:
+                os.environ[key] = value
+    except OSError:
+        pass
+
+
+_load_dotenv_file(PROJECT_ROOT / ".env")
 DESKTOP_PACKAGED = os.getenv("SONG_VOICE_DESKTOP_PACKAGED", "").strip().lower() in {"1", "true", "yes"}
 
 
@@ -152,7 +173,6 @@ _seed_vc_candidates = [
     APP_RESOURCE_ROOT / "vendor" / "seed-vc",
     PROJECT_ROOT / "vendor" / "seed-vc",
     PROJECT_ROOT / "backend" / "vendor" / "seed-vc",
-    Path.home() / "Documents" / "Codex" / "2026-12-27" / "5070" / "work" / "seed-vc",
 ]
 SEED_VC_SOURCE = _path_from_env(
     "SONG_VOICE_SEED_VC_SOURCE",
@@ -173,7 +193,6 @@ SEED_VC_PYTHON = _path_from_env(
 _cosyvoice_candidates = [
     APP_RESOURCE_ROOT / "vendor" / "cosyvoice",
     PROJECT_ROOT / "backend" / "vendor" / "cosyvoice",
-    PROJECT_ROOT.parent.parent / "Codex" / "2026-12-27" / "5070" / "work" / "CosyVoice" / "CosyVoice-main",
 ]
 COSYVOICE_SOURCE = _path_from_env(
     "SONG_VOICE_COSYVOICE_SOURCE",
@@ -186,8 +205,6 @@ _cosyvoice_python_candidates = [
     APP_RESOURCE_ROOT / "runtime" / "py-tts" / "python.exe",
     COSYVOICE_SOURCE.parent / ".venv" / "Scripts" / "python.exe",
     COSYVOICE_SOURCE.parent / ".venv" / "bin" / "python",
-    PROJECT_ROOT.parent.parent / "Codex" / "2026-12-27" / "5070" / "work" / "CosyVoice" / ".venv" / "Scripts" / "python.exe",
-    PROJECT_ROOT.parent.parent / "Codex" / "2026-12-27" / "5070" / "work" / "CosyVoice" / ".venv" / "bin" / "python",
     PROJECT_ROOT / ".venv" / "Scripts" / "python.exe",
     PROJECT_ROOT / ".venv" / "bin" / "python",
     Path(sys.executable),

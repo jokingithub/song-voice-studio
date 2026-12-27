@@ -47,9 +47,10 @@ if (Test-Path $cosySrc) {
 }
 if (-not $SeedVcSourceDir) {
   $candidates = @(
+    $env:SONG_VOICE_SEED_VC_SOURCE,
     (Join-Path $RepoRoot "vendor\seed-vc"),
-    (Join-Path $env:USERPROFILE "Documents\Codex\2026-12-27\5070\work\seed-vc")
-  )
+    (Join-Path $RepoRoot "backend\vendor\seed-vc")
+  ) | Where-Object { $_ }
   foreach ($c in $candidates) {
     if (Test-Path (Join-Path $c "inference.py")) { $SeedVcSourceDir = $c; break }
   }

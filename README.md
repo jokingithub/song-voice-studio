@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="public/studio-preview/assets/brand-logo.jpg" alt="声音研究中心" width="120" />
+  <img src="frontend/public/assets/brand-logo.jpg" alt="声音研究中心" width="120" />
   <h1>声音研究中心 · Song Voice Studio</h1>
   <p>面向歌曲人声处理、音色转换与本地配音的音频工作台</p>
   <p>
@@ -13,10 +13,6 @@
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-learning%20%26%20research--commercial%20by%20permission-6B7280" alt="学习与研究使用许可" /></a>
   </p>
 </div>
-
-<p align="center">
-  <img src="public/studio-preview/assets/hero-studio-wave.jpg" alt="Song Voice Studio preview" width="920" />
-</p>
 
 ## 中文
 
@@ -33,11 +29,13 @@
 | 实时链路 | 通过 WebSocket 传输 float32 单声道音频，提供实时能力探测接口 |
 | 双运行模式 | 前端同时适配本地桌面运行时和远程云端运行时 |
 
-### 界面预览
+### 视觉与音色封面
 
 <p align="center">
-  <img src="public/studio-preview/assets/realtime-mic-console.jpg" alt="实时变声控制台" width="440" />
-  <img src="public/studio-preview/assets/dropzone-vinyl-orb.jpg" alt="音频导入区域" width="440" />
+  <img src="frontend/public/assets/dropzone-vinyl-orb.jpg" alt="音频导入区域" width="260" />
+  <img src="frontend/public/assets/voice-cover-amber.jpg" alt="参考音色封面" width="160" />
+  <img src="frontend/public/assets/voice-cover-cyan.jpg" alt="参考音色封面" width="160" />
+  <img src="frontend/public/assets/voice-cover-violet.jpg" alt="参考音色封面" width="160" />
 </p>
 
 ### 技术栈
@@ -99,13 +97,13 @@ API 文档位于 `http://127.0.0.1:8000/docs`。
 ### 项目结构
 
 ```text
-apps/                    Web 和桌面入口说明
-backend/                 FastAPI、本地任务服务和音频引擎
+apps/desktop/            Tauri 2 Windows 桌面应用壳（原生 WebView2 + Sidecar 托管）
+backend/                 FastAPI、本地任务服务、音频引擎与 desktop_server.py
 contracts/               OpenAPI 与 JSON Schema 契约
 docs/                    产品、架构、部署和接口文档
-frontend/                React 前端和共享状态
+frontend/                唯一前端（React 18 + TypeScript + Vite，桌面端与云端共用）
+packaging/               Windows 独立安装包构建与图标生成脚本
 models/downloads/        本机模型权重，已加入 .gitignore
-public/studio-preview/   可直接查看的静态预览页面
 runtime/                 用户项目与运行时数据，已加入 .gitignore
 ```
 

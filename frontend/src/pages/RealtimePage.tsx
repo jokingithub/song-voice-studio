@@ -472,22 +472,15 @@ export const RealtimePage: React.FC = () => {
         </div>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: 18 }}>
-        <div className="studio-panel" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-            <div className="studio-well" style={{ padding: 12 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.35fr) minmax(0, 1fr)', gap: 18 }}>
+        <div className="studio-panel" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 12 }}>
+            <div className="studio-well" style={{ padding: 12, minWidth: 0 }}>
               <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 6 }}>音频输入设备（麦克风）</div>
               <select
+                className="field-select"
                 value={selectedInputId}
                 onChange={(event) => setSelectedInputId(event.target.value)}
-                style={{
-                  width: '100%',
-                  padding: '8px 10px',
-                  borderRadius: 8,
-                  background: '#121620',
-                  color: 'var(--text-primary)',
-                  border: '1px solid var(--border-medium)',
-                }}
               >
                 <option value="">默认输入设备</option>
                 {inputDevices.map((device, index) => (
@@ -497,19 +490,12 @@ export const RealtimePage: React.FC = () => {
                 ))}
               </select>
             </div>
-            <div className="studio-well" style={{ padding: 12 }}>
+            <div className="studio-well" style={{ padding: 12, minWidth: 0 }}>
               <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 6 }}>音频输出设备（虚拟麦克风）</div>
               <select
+                className="field-select"
                 value={selectedOutputId}
                 onChange={(event) => setSelectedOutputId(event.target.value)}
-                style={{
-                  width: '100%',
-                  padding: '8px 10px',
-                  borderRadius: 8,
-                  background: '#121620',
-                  color: 'var(--text-primary)',
-                  border: '1px solid var(--border-medium)',
-                }}
               >
                 <option value="">默认输出设备</option>
                 {outputDevices.map((device, index) => (
@@ -521,21 +507,14 @@ export const RealtimePage: React.FC = () => {
             </div>
           </div>
 
-          <div className="studio-well" style={{ padding: 12 }}>
+          <div className="studio-well" style={{ padding: 12, minWidth: 0 }}>
             <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 6 }}>实时模型</div>
             <select
+              className="field-select"
               value={selectedRealtimeModelId}
               onChange={(event) => setSelectedRealtimeModelId(event.target.value)}
               disabled={enabled || realtimeModels.length === 0}
-              style={{
-                width: '100%',
-                padding: '8px 10px',
-                borderRadius: 8,
-                background: '#121620',
-                color: 'var(--text-primary)',
-                border: '1px solid var(--border-medium)',
-                opacity: enabled || realtimeModels.length === 0 ? 0.65 : 1,
-              }}
+              style={{ opacity: enabled || realtimeModels.length === 0 ? 0.65 : 1 }}
             >
               {realtimeModels.length === 0 ? (
                 <option value="">暂无可用实时模型</option>
@@ -556,7 +535,7 @@ export const RealtimePage: React.FC = () => {
             </div>
           </div>
 
-          <div className="studio-well" style={{ padding: 12 }}>
+          <div className="studio-well" style={{ padding: 12, minWidth: 0 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
               <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>目标参考音色（支持直接复用历史音色库）</span>
               {capabilities && (
@@ -566,6 +545,7 @@ export const RealtimePage: React.FC = () => {
               )}
             </div>
             <select
+              className="field-select"
               value={referenceArtifactId ?? selectedVoice}
               onChange={(e) => {
                 const val = e.target.value;

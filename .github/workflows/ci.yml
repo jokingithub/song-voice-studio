@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  backend-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compile check backend Python files
+        run: |
+          python -m py_compile backend/desktop_server.py backend/seed_vc_runner.py backend/realtime_seed_vc_worker.py backend/cosyvoice_tts_runner.py backend/rvc_runner.py backend/app/*.py
+
+  frontend-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+      - name: TypeScript check and Vite build
+        working-directory: frontend
+        run: |
+          pnpm exec tsc -p tsconfig.json --noEmit
+          pnpm exec vite build
