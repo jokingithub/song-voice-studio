@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://song-voice-studio.local/contracts/runtime.schema.json",
+  "title": "Runtime",
+  "type": "object",
+  "required": ["runtime_mode", "storage", "queue", "capabilities"],
+  "properties": {
+    "runtime_mode": { "type": "string", "enum": ["desktop", "cloud"] },
+    "storage": { "type": "string", "enum": ["local_filesystem", "object_storage"] },
+    "queue": { "type": "string", "enum": ["local", "redis"] },
+    "gpu": { "type": ["object", "null"] },
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": { "type": "boolean" }
+    },
+    "limits": { "type": ["object", "null"] }
+  },
+  "additionalProperties": false
+}

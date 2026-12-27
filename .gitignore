@@ -1,0 +1,50 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Node
+node_modules/
+dist/
+.vite/
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Model weights
+models/downloads/
+*.pth
+*.pt
+*.ckpt
+*.index
+
+# User audio and runtime files
+runtime/projects/
+runtime/cache/
+runtime/exports/
+runtime/logs/
+runtime/temp/
+runtime/tools/
+runtime/*.log
+runtime/*.sqlite
+runtime/*.sqlite3
+runtime/*.db
+runtime/*.png
+*.wav
+*.mp3
+*.flac
+*.m4a
+*.ogg
+*.opus
+
+# Build metadata
+*.tsbuildinfo
+
+# IDE and OS
+.idea/
+.vscode/
+Thumbs.db
+.DS_Store

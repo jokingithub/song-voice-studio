@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>声音研究中心 · 歌曲变声工作台</title>
+    <link rel="icon" type="image/jpeg" href="./assets/brand-logo.jpg" />
+    <link rel="stylesheet" href="./studio.css?v=20261227r8" />
+  </head>
+  <body>
+    <div id="studioShell" class="studio-shell">
+      <!-- 44px Clean Top App Bar -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <img class="brand-mark" src="./assets/brand-logo.jpg" alt="声音研究中心" />
+          <span class="brand-name">声音研究中心</span>
+          <span class="slash-sep">/</span>
+          <span id="topPageLabel" style="font-size:12.5px;color:var(--text-2);font-weight:500">歌曲工作台</span>
+        </div>
+
+        <div class="topbar-right">
+          <div class="seg" role="group" aria-label="运行模式">
+            <button id="btnModeDesktop" class="seg-item active" type="button">桌面端</button>
+            <button id="btnModeCloud" class="seg-item" type="button">云端</button>
+          </div>
+
+          <button id="nodeStatusBtn" class="node-status mono" type="button" title="点击探测服务连接状态">
+            <span id="nodeLed" class="status-dot"></span>
+            <span id="nodeStatusText">本地演示模式</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Main Studio Shell -->
+      <div class="workspace-body">
+        <aside class="rail">
+          <div>
+            <div class="rail-section-label">创作</div>
+            <nav class="rail-nav" id="railNav">
+              <button class="rail-item active" data-page="workbench" type="button">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></svg>
+                歌曲工作台
+              </button>
+              <button class="rail-item" data-page="realtime" type="button">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+                实时变声
+              </button>
+              <button class="rail-item" data-page="tts" type="button">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 9h8"/><path d="M8 13h5"/></svg>
+                文本配音
+              </button>
+
+              <div class="rail-section-label" style="margin-top:10px">资产与引擎</div>
+              <button class="rail-item" data-page="voices" type="button">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg>
+                音色库
+              </button>
+              <button class="rail-item" data-page="models" type="button">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
+                模型管理
+              </button>
+              <button class="rail-item" data-page="history" type="button">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+                任务历史
+              </button>
+
+              <div class="rail-section-label" style="margin-top:10px">环境</div>
+              <button class="rail-item" data-page="settings" type="button">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="20" y1="7" y2="7"/><line x1="4" x2="20" y1="17" y2="17"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>
+                系统设置
+              </button>
+            </nav>
+          </div>
+
+          <div id="hwDock" class="hw-dock"></div>
+        </aside>
+
+        <main id="stage" class="stage"></main>
+      </div>
+
+      <!-- Bottom Music Playback Dock -->
+      <footer class="player-dock" aria-label="底部音乐播放栏">
+        <div class="player-meta">
+          <div id="dockTrackTitle" class="player-track-name">未载入音频</div>
+          <div id="dockMonitorHint" class="player-track-sub">等待导入原唱</div>
+        </div>
+
+        <div class="player-center">
+          <div class="player-controls">
+            <button id="btnRewind" class="t-btn" type="button" title="回到开头">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/></svg>
+            </button>
+            <button id="btnPlayPause" class="t-btn play-main" type="button" title="播放 / 暂停（空格）">
+              <svg id="playIconSvg" width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+            </button>
+            <button id="btnStop" class="t-btn" type="button" title="停止">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="1.5"/></svg>
+            </button>
+            <button id="btnLoop" class="t-btn" type="button" title="循环播放（L）">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+            </button>
+          </div>
+
+          <div class="player-scrub-row">
+            <span id="playerCurTime" class="player-time mono">00:00.0</span>
+            <input id="playerScrub" class="player-scrub" type="range" min="0" max="1000" value="0" aria-label="播放进度" />
+            <span id="playerTotTime" class="player-time mono timecode-dim">00:00.0</span>
+          </div>
+        </div>
+
+        <div class="player-right">
+          <div class="mini-meter" title="实时主输出电平">
+            <div class="mini-meter-bar"><div id="miniMeterL" class="mini-meter-fill"></div></div>
+            <div class="mini-meter-bar"><div id="miniMeterR" class="mini-meter-fill"></div></div>
+          </div>
+          <div class="player-vol-wrap" title="监听音量（仅影响播放，不影响导出音量）">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-2)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+            <input id="masterVolSlider" class="player-vol" type="range" min="0" max="100" value="100" aria-label="监听音量" />
+            <span id="masterVolText" class="mono" style="font-size:10.5px;color:var(--text-3);width:32px;text-align:right">100%</span>
+          </div>
+        </div>
+      </footer>
+    </div>
+
+    <div id="cropModalRoot"></div>
+    <div id="voiceModalRoot"></div>
+    <div id="toast" class="toast"></div>
+    <script src="./studio.js?v=20261227r8"></script>
+  </body>
+</html>

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://song-voice-studio.local/contracts/voice.schema.json",
+  "title": "Voice",
+  "type": "object",
+  "required": ["id", "name", "engine", "created_at"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "engine": { "type": "string", "enum": ["rvc", "seedvc"] },
+    "artifact_id": { "type": ["string", "null"] },
+    "model_id": { "type": ["string", "null"] },
+    "index_model_id": { "type": ["string", "null"] },
+    "tags": { "type": "array", "items": { "type": "string" } },
+    "created_at": { "type": "string", "format": "date-time" },
+    "updated_at": { "type": "string", "format": "date-time" }
+  },
+  "additionalProperties": false
+}

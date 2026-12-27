@@ -1,0 +1,746 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import shutil
+import subprocess
+import threading
+from typing import Annotated
+
+from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, Response
+
+from .audio_separator_engine import AudioSeparatorEngine
+from .audio_mixer import MIX_PRESETS, AudioMixer
+from .conversion_service import run_conversion_job, run_conversion_preview_job
+from .db import Database
+from .mixing_service import run_mixing_job
+from .model_download_service import ModelDownloadManager
+from .schemas import (
+    ArtifactResponse,
+    ConversionPreviewRequest,
+    ConversionRequest,
+    JobResponse,
+    MixRequest,
+    MixPreviewRequest,
+    ProjectCreate,
+    ProjectResponse,
+    RealtimeStartRequest,
+    SeparationRequest,
+    TtsRequest,
+)
+from .realtime_service import RealtimeSeedVcProcess, RealtimeWorkerError
+from .seed_vc_engine import SeedVcEngine, SeedVcModelNotFound
+from .separation_service import run_separation_job
+from .tts_engine import CosyVoiceEngine
+from .tts_service import run_tts_job
+from .settings import (
+    COSYVOICE_MODEL_ROOT,
+    COSYVOICE_PYTHON,
+    COSYVOICE_SOURCE,
+    DATABASE_PATH,
+    RUNTIME_ROOT,
+    SEED_VC_MODEL_ROOT,
+    SEED_VC_PYTHON,
+    SEED_VC_SOURCE,
+    UVR5_MODEL_DIR,
+)
+from .storage import Storage
+
+
+database = Database(DATABASE_PATH)
+database.initialize()
+storage = Storage(RUNTIME_ROOT)
+separation_engine = AudioSeparatorEngine(UVR5_MODEL_DIR)
+audio_mixer = AudioMixer()
+seed_vc_engine = SeedVcEngine(
+    model_root=SEED_VC_MODEL_ROOT,
+    source_dir=SEED_VC_SOURCE,
+    python_executable=SEED_VC_PYTHON,
+)
+tts_engine = CosyVoiceEngine(
+    model_root=COSYVOICE_MODEL_ROOT,
+    source_dir=COSYVOICE_SOURCE,
+    python_executable=COSYVOICE_PYTHON,
+)
+model_download_manager = ModelDownloadManager(seed_vc_engine)
+realtime_session_lock = asyncio.Lock()
+_seed_vc_device_cache: bool | None = None
+_seed_vc_device_lock = threading.Lock()
+
+app = FastAPI(title="Song Voice Studio API", version="0.1.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+def _with_download_url(artifact: dict) -> dict:
+    return {
+        **artifact,
+        "download_url": artifact.get("download_url") or f"/api/v1/artifacts/{artifact['id']}/download",
+    }
+
+
+def _query_gpu_telemetry() -> dict:
+    if shutil.which("nvidia-smi"):
+        try:
+            proc = subprocess.run(
+                [
+                    "nvidia-smi",
+                    "--query-gpu=name,memory.used,memory.total,utilization.gpu,temperature.gpu",
+                    "--format=csv,noheader,nounits",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=1.5,
+                check=False,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                parts = [p.strip() for p in proc.stdout.strip().splitlines()[0].split(",")]
+                if len(parts) >= 5:
+                    return {
+                        "available": True,
+                        "name": parts[0],
+                        "vram_used_mb": int(float(parts[1])),
+                        "vram_total_mb": int(float(parts[2])),
+                        "utilization_pct": int(float(parts[3])),
+                        "temperature_c": int(float(parts[4])),
+                    }
+        except Exception:
+            pass
+
+    gpu_available = False
+    gpu_name = None
+    vram_used_mb = None
+    vram_total_mb = None
+    try:
+        import torch
+
+        gpu_available = bool(torch.cuda.is_available())
+        if gpu_available:
+            gpu_name = torch.cuda.get_device_name(0)
+            free_b, total_b = torch.cuda.mem_get_info(0)
+            vram_total_mb = round(total_b / (1024 * 1024))
+            vram_used_mb = round((total_b - free_b) / (1024 * 1024))
+        elif hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+            gpu_available = True
+            gpu_name = "Apple GPU (MPS)"
+    except Exception:
+        pass
+
+    return {
+        "available": gpu_available,
+        "name": gpu_name,
+        "vram_used_mb": vram_used_mb,
+        "vram_total_mb": vram_total_mb,
+        "utilization_pct": None,
+        "temperature_c": None,
+    }
+
+
+def _seed_vc_device_available() -> bool:
+    """Check the accelerator from the same Python environment as the worker."""
+    global _seed_vc_device_cache
+    if _seed_vc_device_cache is not None:
+        return _seed_vc_device_cache
+    with _seed_vc_device_lock:
+        if _seed_vc_device_cache is not None:
+            return _seed_vc_device_cache
+        try:
+            proc = subprocess.run(
+                [
+                    str(seed_vc_engine.python_executable),
+                    "-c",
+                    (
+                        "import torch; "
+                        "mps = hasattr(torch.backends, 'mps') and torch.backends.mps.is_available(); "
+                        "print('1' if torch.cuda.is_available() or mps else '0')"
+                    ),
+                ],
+                cwd=str(seed_vc_engine.model_root),
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            _seed_vc_device_cache = False
+            return False
+        _seed_vc_device_cache = proc.returncode == 0 and proc.stdout.strip().splitlines()[-1:] == ["1"]
+        return _seed_vc_device_cache
+
+
+@app.get("/api/v1/system")
+def get_system_runtime() -> dict:
+    gpu = _query_gpu_telemetry()
+
+    disk_free_gb = None
+    try:
+        disk_free_gb = round(shutil.disk_usage(RUNTIME_ROOT).free / (1024**3), 1)
+    except Exception:
+        pass
+
+    realtime = seed_vc_engine.realtime_capabilities(gpu_available=_seed_vc_device_available())
+    tts = tts_engine.capabilities(gpu_available=bool(gpu["available"]))
+    return {
+        "mode": "desktop",
+        "runtime_mode": "desktop",
+        "storage": "local_filesystem",
+        "queue": "local",
+        "gpu": gpu,
+        "engines": {"uvr5": "audio-separator", "seedvc": "Seed-VC", "cosyvoice": "CosyVoice3"},
+        "capabilities": {
+            "uvr5_separation": True,
+            "seedvc_conversion": True,
+            "seedvc_preview": True,
+            "rvc_conversion": False,
+            "audio_mixing": True,
+            "realtime_mic": realtime["available"],
+            "seedvc_realtime": realtime["available"],
+            "tts": tts["available"],
+            "cosyvoice_tts": tts["available"],
+            "local_filesystem": True,
+            "mix_presets": True,
+            "mix_preview": True,
+        },
+        "storage_root": str(RUNTIME_ROOT),
+        "disk_free_gb": disk_free_gb,
+    }
+
+
+@app.get("/api/v1/realtime/capabilities")
+def get_realtime_capabilities() -> dict:
+    return seed_vc_engine.realtime_capabilities(gpu_available=_seed_vc_device_available())
+
+
+@app.get("/api/v1/tts/capabilities")
+def get_tts_capabilities() -> dict:
+    gpu = _query_gpu_telemetry()
+    return tts_engine.capabilities(gpu_available=bool(gpu["available"]))
+
+
+@app.websocket("/api/v1/realtime/seedvc")
+async def realtime_seedvc(websocket: WebSocket) -> None:
+    await websocket.accept()
+    if realtime_session_lock.locked():
+        await websocket.send_json(
+            {
+                "type": "error",
+                "code": "REALTIME_SESSION_BUSY",
+                "message": "当前已有一个 Seed-VC 实时会话，请先停止它",
+            }
+        )
+        await websocket.close(code=1013)
+        return
+
+    process: RealtimeSeedVcProcess | None = None
+    try:
+        async with realtime_session_lock:
+            first_message = await websocket.receive_json()
+            request = RealtimeStartRequest.model_validate(first_message)
+            if not _seed_vc_device_available():
+                await websocket.send_json(
+                    {
+                        "type": "error",
+                        "code": "GPU_NOT_AVAILABLE",
+                        "message": "Seed-VC 实时变声需要 CUDA 或 Apple MPS 设备",
+                    }
+                )
+                await websocket.close(code=1013)
+                return
+            reference_artifact = database.get_artifact(request.reference_artifact_id)
+            if not reference_artifact or reference_artifact["kind"] != "reference":
+                await websocket.send_json(
+                    {
+                        "type": "error",
+                        "code": "REFERENCE_ARTIFACT_NOT_FOUND",
+                        "message": "reference_artifact_id 必须指向已上传的 reference 产物",
+                    }
+                )
+                await websocket.close(code=1008)
+                return
+            reference_path = storage.path_for_key(reference_artifact["storage_key"])
+            if not reference_path.is_file():
+                await websocket.send_json(
+                    {
+                        "type": "error",
+                        "code": "REFERENCE_FILE_NOT_FOUND",
+                        "message": "参考音频文件不存在",
+                    }
+                )
+                await websocket.close(code=1008)
+                return
+
+            process = RealtimeSeedVcProcess(seed_vc_engine, reference_path, request)
+            ready = await process.start()
+            await websocket.send_json(
+                {
+                    "type": "ready",
+                    "model_id": process.model_id,
+                    "mode": "realtime" if process.definition.get("realtime_capable") else "experimental_fallback",
+                    **ready,
+                }
+            )
+
+            while True:
+                message = await websocket.receive()
+                if message["type"] == "websocket.disconnect":
+                    break
+                if message.get("bytes") is not None:
+                    output, metrics = await process.process_frame(message["bytes"])
+                    await websocket.send_bytes(output)
+                    await websocket.send_json(metrics)
+                    continue
+                if message.get("text") is None:
+                    continue
+                try:
+                    command = json.loads(message["text"])
+                except json.JSONDecodeError:
+                    await websocket.send_json(
+                        {"type": "error", "code": "INVALID_COMMAND", "message": "实时会话命令不是有效 JSON"}
+                    )
+                    continue
+                command_type = command.get("type")
+                if command_type == "stop":
+                    await process.stop()
+                    await websocket.send_json({"type": "stopped"})
+                    break
+                if command_type == "ping":
+                    await websocket.send_json({"type": "pong"})
+                    continue
+                await websocket.send_json(
+                    {"type": "error", "code": "INVALID_COMMAND", "message": "不支持的实时会话命令"}
+                )
+    except WebSocketDisconnect:
+        pass
+    except SeedVcModelNotFound:
+        try:
+            await websocket.send_json(
+                {
+                    "type": "error",
+                    "code": "REALTIME_MODEL_NOT_FOUND",
+                    "message": "指定的 Seed-VC 实时模型不可用",
+                }
+            )
+            await websocket.close(code=1008)
+        except Exception:
+            pass
+    except RealtimeWorkerError as exc:
+        try:
+            await websocket.send_json({"type": "error", "code": "REALTIME_WORKER_FAILED", "message": str(exc)})
+            await websocket.close(code=1011)
+        except Exception:
+            pass
+    except Exception as exc:
+        try:
+            await websocket.send_json({"type": "error", "code": "REALTIME_SESSION_FAILED", "message": str(exc)})
+            await websocket.close(code=1011)
+        except Exception:
+            pass
+    finally:
+        if process is not None:
+            await process.close()
+
+
+@app.get("/api/v1/models")
+def list_models(engine: str | None = None, status: str | None = None) -> dict:
+    if engine == "uvr5":
+        items = separation_engine.list_models()
+    elif engine == "seedvc":
+        items = seed_vc_engine.list_models()
+    elif engine in {"cosyvoice", "tts"}:
+        items = tts_engine.list_models()
+    elif engine in (None, ""):
+        items = separation_engine.list_models() + seed_vc_engine.list_models() + tts_engine.list_models()
+    else:
+        items = []
+    if status:
+        items = [item for item in items if item.get("status") == status]
+    return {"items": items}
+
+
+@app.get("/api/v1/models/catalog")
+def list_model_catalog(engine: str | None = None, status: str | None = None) -> dict:
+    """Return installed and downloadable model definitions for the model manager."""
+    items = separation_engine.list_models() + seed_vc_engine.catalog_models() + tts_engine.list_models()
+    jobs = model_download_manager.list()
+    latest_jobs: dict[str, dict] = {}
+    for job in jobs:
+        previous = latest_jobs.get(job["model_id"])
+        if previous is None or job["started_at"] > previous["started_at"]:
+            latest_jobs[job["model_id"]] = job
+    for item in items:
+        job = latest_jobs.get(item["id"])
+        if not job:
+            continue
+        item["download_job_id"] = job["id"]
+        item["download_progress"] = job["progress"]
+        item["download_error"] = job["error"]
+        if job["status"] == "downloading":
+            item["status"] = "downloading"
+        elif job["status"] == "error" and item.get("status") != "ready":
+            item["status"] = "error"
+    if engine:
+        items = [item for item in items if item.get("engine") == engine]
+    if status:
+        items = [item for item in items if item.get("status") == status]
+    return {"items": items}
+
+
+@app.post("/api/v1/models/{model_id}/download", status_code=202)
+def start_model_download(model_id: str) -> dict:
+    catalog_items = separation_engine.list_models() + seed_vc_engine.catalog_models() + tts_engine.list_models()
+    catalog_item = next((item for item in catalog_items if item["id"] == model_id), None)
+    if not catalog_item:
+        raise HTTPException(status_code=404, detail="模型不存在")
+    if not catalog_item.get("downloadable"):
+        raise HTTPException(status_code=409, detail="该模型没有配置可用的下载源")
+    if catalog_item.get("status") == "ready":
+        return {
+            "id": f"already-installed-{model_id}",
+            "model_id": model_id,
+            "status": "completed",
+            "progress": 100.0,
+            "message": "模型已经安装",
+            "error": None,
+            "started_at": None,
+            "finished_at": None,
+        }
+    return model_download_manager.start(model_id)
+
+
+@app.get("/api/v1/models/downloads/{job_id}")
+def get_model_download(job_id: str) -> dict:
+    job = model_download_manager.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="模型下载任务不存在")
+    return job
+
+
+@app.get("/api/v1/mix/presets")
+def list_mix_presets() -> dict:
+    return {
+        "items": [
+            {
+                "id": "standard",
+                "name": "标准",
+                "description": "只按人声和音乐音量混合",
+                "defaults": MIX_PRESETS["standard"],
+            },
+            {
+                "id": "natural",
+                "name": "自然融合",
+                "description": "自动平衡音量，让音乐在人声出现时稍微退后",
+                "defaults": MIX_PRESETS["natural"],
+            },
+            {
+                "id": "clear",
+                "name": "人声清楚",
+                "description": "让人声更容易听清",
+                "defaults": MIX_PRESETS["clear"],
+            },
+            {
+                "id": "soft",
+                "name": "柔和",
+                "description": "让人声更柔和，保留更多音乐氛围",
+                "defaults": MIX_PRESETS["soft"],
+            },
+        ],
+        "controls": {
+            "vocal_gain_db": {"min": -24, "max": 24, "step": 0.5},
+            "instrumental_gain_db": {"min": -24, "max": 24, "step": 0.5},
+            "clarity": {"min": 0, "max": 1, "step": 0.01},
+            "naturalness": {"min": 0, "max": 1, "step": 0.01},
+            "ducking_db": {"min": 0, "max": 12, "step": 0.5},
+        },
+    }
+
+
+@app.post("/api/v1/projects", response_model=ProjectResponse, status_code=201)
+def create_project(payload: ProjectCreate) -> dict:
+    return database.create_project(payload.name, payload.mode)
+
+
+@app.get("/api/v1/projects")
+def list_projects(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    status: str | None = None,
+) -> dict:
+    items, total = database.list_projects(page=page, page_size=page_size, status=status)
+    return {"items": items, "page": page, "page_size": page_size, "total": total}
+
+
+@app.get("/api/v1/projects/{project_id}", response_model=ProjectResponse)
+def get_project(project_id: str) -> dict:
+    project = database.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return project
+
+
+@app.delete("/api/v1/projects/{project_id}", status_code=204)
+def delete_project(project_id: str) -> Response:
+    ensure_project(project_id)
+    storage.delete_project(project_id)
+    database.delete_project(project_id)
+    return Response(status_code=204)
+
+
+@app.post("/api/v1/projects/{project_id}/source", response_model=ArtifactResponse, status_code=201)
+async def upload_source(project_id: str, file: Annotated[UploadFile, File(...)]) -> dict:
+    ensure_project(project_id)
+    try:
+        values = await storage.save_upload(project_id, file)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _with_download_url(database.create_artifact(project_id, values))
+
+
+@app.post("/api/v1/projects/{project_id}/reference", response_model=ArtifactResponse, status_code=201)
+async def upload_reference(project_id: str, file: Annotated[UploadFile, File(...)]) -> dict:
+    ensure_project(project_id)
+    try:
+        values = await storage.save_upload(project_id, file, kind="reference")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _with_download_url(database.create_artifact(project_id, values))
+
+
+@app.post("/api/v1/projects/{project_id}/separation", response_model=JobResponse, status_code=202)
+def start_separation(
+    project_id: str,
+    payload: SeparationRequest,
+    background_tasks: BackgroundTasks,
+) -> dict:
+    ensure_project(project_id)
+    if not database.get_source_artifact(project_id):
+        raise HTTPException(status_code=409, detail="Upload source audio before starting separation")
+    try:
+        separation_engine.resolve_model(payload.model_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    job = database.create_job(project_id, "separation", "audio-separator")
+    background_tasks.add_task(
+        run_separation_job,
+        database,
+        storage,
+        separation_engine,
+        project_id,
+        job["id"],
+        payload.model_dump(),
+    )
+    return job
+
+
+@app.post("/api/v1/projects/{project_id}/conversion", response_model=JobResponse, status_code=202)
+def start_conversion(
+    project_id: str,
+    payload: ConversionRequest,
+    background_tasks: BackgroundTasks,
+) -> dict:
+    ensure_project(project_id)
+    if payload.engine != "seedvc":
+        raise HTTPException(status_code=400, detail="当前后端只支持 Seed-VC 转换")
+
+    vocal_artifact = database.get_project_artifact(project_id, payload.vocal_artifact_id)
+    if not vocal_artifact or vocal_artifact["kind"] not in {"vocals", "tts"}:
+        raise HTTPException(status_code=400, detail="vocal_artifact_id 必须指向当前项目的人声或 TTS 产物")
+    if not payload.reference_artifact_id:
+        raise HTTPException(status_code=400, detail="Seed-VC 转换需要 reference_artifact_id")
+    reference_artifact = database.get_project_artifact(project_id, payload.reference_artifact_id)
+    if not reference_artifact or reference_artifact["kind"] != "reference":
+        raise HTTPException(status_code=400, detail="reference_artifact_id 必须指向当前项目的 reference 产物")
+    try:
+        seed_vc_engine.resolve_model(payload.voice_model_id, payload.f0_condition)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    job = database.create_job(project_id, "voice_conversion", "seedvc")
+    background_tasks.add_task(
+        run_conversion_job,
+        database,
+        storage,
+        seed_vc_engine,
+        project_id,
+        job["id"],
+        payload.model_dump(),
+    )
+    return job
+
+
+@app.post("/api/v1/projects/{project_id}/conversion/preview", response_model=JobResponse, status_code=202)
+def start_conversion_preview(
+    project_id: str,
+    payload: ConversionPreviewRequest,
+    background_tasks: BackgroundTasks,
+) -> dict:
+    ensure_project(project_id)
+    if payload.engine != "seedvc":
+        raise HTTPException(status_code=400, detail="当前后端只支持 Seed-VC 试听")
+    if payload.segment_end_ms <= payload.segment_start_ms:
+        raise HTTPException(status_code=400, detail="试听终点必须晚于试听起点")
+
+    vocal_artifact = database.get_project_artifact(project_id, payload.vocal_artifact_id)
+    if not vocal_artifact or vocal_artifact["kind"] not in {"vocals", "converted_vocal", "tts"}:
+        raise HTTPException(status_code=400, detail="vocal_artifact_id 必须指向当前项目的人声产物")
+    if not payload.reference_artifact_id:
+        raise HTTPException(status_code=400, detail="Seed-VC 试听需要 reference_artifact_id")
+    reference_artifact = database.get_project_artifact(project_id, payload.reference_artifact_id)
+    if not reference_artifact or reference_artifact["kind"] != "reference":
+        raise HTTPException(status_code=400, detail="reference_artifact_id 必须指向当前项目的 reference 产物")
+    try:
+        seed_vc_engine.resolve_model(payload.voice_model_id, payload.f0_condition)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    job = database.create_job(project_id, "voice_conversion", "seedvc-preview")
+    background_tasks.add_task(
+        run_conversion_preview_job,
+        database,
+        storage,
+        seed_vc_engine,
+        project_id,
+        job["id"],
+        payload.model_dump(),
+    )
+    return job
+
+
+@app.post("/api/v1/projects/{project_id}/tts", response_model=JobResponse, status_code=202)
+def start_tts(
+    project_id: str,
+    payload: TtsRequest,
+    background_tasks: BackgroundTasks,
+) -> dict:
+    ensure_project(project_id)
+    try:
+        tts_engine.resolve_model(payload.model_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    prompt_artifact = database.get_project_artifact(project_id, payload.prompt_artifact_id or "")
+    if not prompt_artifact or prompt_artifact["kind"] not in {"reference", "source"}:
+        raise HTTPException(status_code=400, detail="prompt_artifact_id 必须指向当前项目的 reference 或 source 音频产物")
+    if prompt_artifact.get("duration_ms") and prompt_artifact["duration_ms"] > 30000:
+        raise HTTPException(status_code=400, detail="CosyVoice 参考音频不能超过 30 秒")
+    prompt_path = storage.path_for_key(prompt_artifact["storage_key"])
+    if not prompt_path.is_file():
+        raise HTTPException(status_code=400, detail="TTS prompt 音频文件不存在")
+
+    job = database.create_job(project_id, "tts", "cosyvoice")
+    background_tasks.add_task(
+        run_tts_job,
+        database,
+        storage,
+        tts_engine,
+        project_id,
+        job["id"],
+        payload.model_dump(),
+    )
+    return job
+
+
+@app.post("/api/v1/projects/{project_id}/mix", response_model=JobResponse, status_code=202)
+def start_mixing(
+    project_id: str,
+    payload: MixRequest,
+    background_tasks: BackgroundTasks,
+) -> dict:
+    ensure_project(project_id)
+    vocal_artifact = database.get_project_artifact(project_id, payload.vocal_artifact_id)
+    if not vocal_artifact or vocal_artifact["kind"] not in {"vocals", "converted_vocal", "tts"}:
+        raise HTTPException(status_code=400, detail="vocal_artifact_id 必须指向当前项目的人声产物")
+    instrumental_artifact = database.get_project_artifact(project_id, payload.instrumental_artifact_id)
+    if not instrumental_artifact or instrumental_artifact["kind"] != "instrumental":
+        raise HTTPException(status_code=400, detail="instrumental_artifact_id 必须指向当前项目的伴奏产物")
+    job = database.create_job(project_id, "mixing", "audio-mixer")
+    background_tasks.add_task(
+        run_mixing_job,
+        database,
+        storage,
+        audio_mixer,
+        project_id,
+        job["id"],
+        payload.model_dump(),
+    )
+    return job
+
+
+@app.post("/api/v1/projects/{project_id}/mix/preview", response_model=JobResponse, status_code=202)
+def start_mix_preview(
+    project_id: str,
+    payload: MixPreviewRequest,
+    background_tasks: BackgroundTasks,
+) -> dict:
+    ensure_project(project_id)
+    vocal_artifact = database.get_project_artifact(project_id, payload.vocal_artifact_id)
+    if not vocal_artifact or vocal_artifact["kind"] not in {"vocals", "converted_vocal", "tts"}:
+        raise HTTPException(status_code=400, detail="vocal_artifact_id 必须指向当前项目的人声产物")
+    instrumental_artifact = database.get_project_artifact(project_id, payload.instrumental_artifact_id)
+    if not instrumental_artifact or instrumental_artifact["kind"] != "instrumental":
+        raise HTTPException(status_code=400, detail="instrumental_artifact_id 必须指向当前项目的伴奏产物")
+    duration_ms = vocal_artifact.get("duration_ms")
+    if duration_ms is not None and payload.segment_start_ms >= duration_ms:
+        raise HTTPException(status_code=400, detail="试听起点超出人声文件时长")
+    if duration_ms is not None and payload.segment_end_ms > duration_ms:
+        raise HTTPException(status_code=400, detail="试听终点超出人声文件时长")
+
+    job = database.create_job(project_id, "mixing", "audio-mixer-preview")
+    background_tasks.add_task(
+        run_mixing_job,
+        database,
+        storage,
+        audio_mixer,
+        project_id,
+        job["id"],
+        payload.model_dump(),
+        artifact_kind="preview",
+        segment_start_ms=payload.segment_start_ms,
+        segment_end_ms=payload.segment_end_ms,
+    )
+    return job
+
+
+@app.get("/api/v1/jobs/{job_id}", response_model=JobResponse)
+def get_job(job_id: str) -> dict:
+    job = database.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return job
+
+
+@app.get("/api/v1/projects/{project_id}/artifacts")
+def list_project_artifacts(project_id: str) -> dict:
+    ensure_project(project_id)
+    return {"items": [_with_download_url(item) for item in database.list_artifacts(project_id)]}
+
+
+@app.get("/api/v1/artifacts/{artifact_id}/download")
+def download_artifact(artifact_id: str) -> FileResponse:
+    artifact = database.get_artifact(artifact_id)
+    if not artifact:
+        raise HTTPException(status_code=404, detail="Artifact not found")
+    path = storage.path_for_key(artifact["storage_key"])
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Artifact file not found")
+    return FileResponse(path, media_type=artifact["media_type"], filename=artifact["filename"])
+
+
+def ensure_project(project_id: str) -> dict:
+    project = database.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return project
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run("app.main:app", host="127.0.0.1", port=8000, reload=False)

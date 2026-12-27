@@ -1,0 +1,10 @@
+# Install these packages in the Python environment selected by
+# SONG_VOICE_COSYVOICE_PYTHON. Install torch and torchaudio from the CUDA
+# wheel index that matches the local NVIDIA driver before installing this file.
+hyperpyyaml>=1.2,<2
+inflect>=7,<8
+modelscope>=1.18,<2
+onnxruntime-gpu>=1.20
+tqdm>=4.66
+librosa>=0.10
+soundfile>=0.12

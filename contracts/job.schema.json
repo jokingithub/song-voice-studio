@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://song-voice-studio.local/contracts/job.schema.json",
+  "title": "Job",
+  "type": "object",
+  "required": ["id", "project_id", "type", "status", "stage", "progress", "created_at"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "project_id": { "type": "string", "minLength": 1 },
+    "type": {
+      "type": "string",
+      "enum": ["separation", "voice_conversion", "tts", "alignment", "mixing", "export"]
+    },
+    "status": {
+      "type": "string",
+      "enum": ["queued", "running", "completed", "failed", "cancelled"]
+    },
+    "stage": {
+      "type": "string",
+      "enum": ["validating", "separating", "converting", "synthesizing", "aligning", "mixing", "exporting"]
+    },
+    "engine": { "type": ["string", "null"] },
+    "progress": { "type": "integer", "minimum": 0, "maximum": 100 },
+    "message": { "type": ["string", "null"] },
+    "error_code": { "type": ["string", "null"] },
+    "error_message": { "type": ["string", "null"] },
+    "metrics": { "type": ["object", "null"] },
+    "created_at": { "type": "string", "format": "date-time" },
+    "started_at": { "type": ["string", "null"], "format": "date-time" },
+    "finished_at": { "type": ["string", "null"], "format": "date-time" }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://song-voice-studio.local/contracts/artifact.schema.json",
+  "title": "Artifact",
+  "type": "object",
+  "required": ["id", "project_id", "kind", "filename", "media_type", "created_at"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "project_id": { "type": "string", "minLength": 1 },
+    "kind": {
+      "type": "string",
+      "enum": ["source", "reference", "vocals", "instrumental", "converted_vocal", "mix", "preview", "tts", "model"]
+    },
+    "filename": { "type": "string", "minLength": 1 },
+    "media_type": { "type": "string", "minLength": 1 },
+    "storage_key": { "type": "string", "minLength": 1 },
+    "download_url": { "type": ["string", "null"], "format": "uri" },
+    "duration_ms": { "type": ["integer", "null"], "minimum": 0 },
+    "sample_rate": { "type": ["integer", "null"], "minimum": 1 },
+    "channels": { "type": ["integer", "null"], "minimum": 1 },
+    "size_bytes": { "type": ["integer", "null"], "minimum": 0 },
+    "sha256": { "type": ["string", "null"] },
+    "created_at": { "type": "string", "format": "date-time" }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,748 @@
+openapi: 3.1.0
+info:
+  title: Song Voice Studio API
+  version: 1.0.0
+  description: API for desktop and cloud song voice conversion workflows.
+servers:
+  - url: http://127.0.0.1:8000
+    description: Desktop runtime
+  - url: https://api.example.com
+    description: Cloud runtime
+tags:
+  - name: System
+  - name: Projects
+  - name: Jobs
+  - name: Models
+  - name: Voices
+  - name: Uploads
+  - name: TTS
+paths:
+  /api/v1/system:
+    get:
+      tags: [System]
+      operationId: getSystemRuntime
+      summary: Get runtime capabilities
+      responses:
+        '200':
+          description: Runtime information
+          content:
+            application/json:
+              schema:
+                $ref: './runtime.schema.json'
+
+  /api/v1/realtime/capabilities:
+    get:
+      tags: [System]
+      operationId: getRealtimeCapabilities
+      summary: Get Seed-VC real-time capabilities
+      responses:
+        '200':
+          description: Real-time model and device capabilities
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [available, mode, gpu_required]
+                properties:
+                  available: { type: boolean }
+                  mode: { type: string, enum: [unavailable, realtime, experimental_fallback] }
+                  model_id: { type: [string, 'null'] }
+                  dedicated_model_available: { type: boolean }
+                  source_available: { type: boolean }
+                  python_available: { type: boolean }
+                  gpu_required: { type: boolean }
+                  supported_sample_rates:
+                    type: array
+                    items: { type: integer }
+                  default_block_ms: { type: integer }
+                  default_crossfade_ms: { type: integer }
+
+  /api/v1/tts/capabilities:
+    get:
+      tags: [TTS]
+      operationId: getTtsCapabilities
+      summary: Get local CosyVoice TTS capabilities
+      responses:
+        '200':
+          description: CosyVoice model and runtime capabilities
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [available, model_available, source_available, python_available]
+                properties:
+                  available: { type: boolean }
+                  model_id: { type: [string, 'null'] }
+                  model_available: { type: boolean }
+                  source_available: { type: boolean }
+                  python_available: { type: boolean }
+                  runner_available: { type: boolean }
+                  gpu_available: { type: [boolean, 'null'] }
+                  gpu_required: { type: boolean }
+                  sample_rate: { type: integer }
+                  tasks: { type: array, items: { type: string } }
+
+  /api/v1/models:
+    get:
+      tags: [Models]
+      operationId: listModels
+      summary: List available models
+      parameters:
+        - in: query
+          name: engine
+          schema:
+            type: string
+            enum: [uvr5, rvc, seedvc, cosyvoice]
+        - in: query
+          name: status
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Model list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: './model.schema.json'
+
+  /api/v1/models/catalog:
+    get:
+      tags: [Models]
+      operationId: listModelCatalog
+      summary: List installed and downloadable models
+      parameters:
+        - in: query
+          name: engine
+          schema: { type: string }
+        - in: query
+          name: status
+          schema: { type: string, enum: [available, downloading, ready, error] }
+      responses:
+        '200':
+          description: Model catalog
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: './model.schema.json'
+
+  /api/v1/models/{model_id}/download:
+    post:
+      tags: [Models]
+      operationId: downloadModel
+      summary: Download or update a model
+      parameters:
+        - in: path
+          name: model_id
+          required: true
+          schema: { type: string }
+      responses:
+        '202':
+          description: Model download job created
+          content:
+            application/json:
+              schema:
+                $ref: './model-download.schema.json'
+        '409':
+          description: Model has no configured download source
+
+  /api/v1/models/downloads/{job_id}:
+    get:
+      tags: [Models]
+      operationId: getModelDownload
+      summary: Get model download progress
+      parameters:
+        - in: path
+          name: job_id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Model download status
+          content:
+            application/json:
+              schema:
+                $ref: './model-download.schema.json'
+        '404':
+          description: Model download job not found
+
+  /api/v1/voices:
+    get:
+      tags: [Voices]
+      operationId: listVoices
+      summary: List saved voices
+      responses:
+        '200':
+          description: Voice list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: './voice.schema.json'
+    post:
+      tags: [Voices]
+      operationId: createVoice
+      summary: Create a saved voice
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, engine]
+              properties:
+                name: { type: string }
+                engine: { type: string, enum: [rvc, seedvc] }
+                artifact_id: { type: [string, 'null'] }
+                model_id: { type: [string, 'null'] }
+      responses:
+        '201':
+          description: Voice created
+
+  /api/v1/projects:
+    get:
+      tags: [Projects]
+      operationId: listProjects
+      summary: List projects
+      parameters:
+        - in: query
+          name: page
+          schema: { type: integer, minimum: 1, default: 1 }
+        - in: query
+          name: page_size
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - in: query
+          name: status
+          schema: { type: string }
+      responses:
+        '200':
+          description: Project list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page, page_size, total]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: './project.schema.json'
+                  page: { type: integer }
+                  page_size: { type: integer }
+                  total: { type: integer }
+    post:
+      tags: [Projects]
+      operationId: createProject
+      summary: Create a project
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, mode]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 200 }
+                mode:
+                  type: string
+                  enum: [song_conversion, realtime_conversion, text_dubbing]
+      responses:
+        '201':
+          description: Project created
+          content:
+            application/json:
+              schema:
+                $ref: './project.schema.json'
+
+  /api/v1/projects/{project_id}:
+    parameters:
+      - in: path
+        name: project_id
+        required: true
+        schema: { type: string }
+    get:
+      tags: [Projects]
+      operationId: getProject
+      summary: Get a project
+      responses:
+        '200':
+          description: Project
+          content:
+            application/json:
+              schema:
+                $ref: './project.schema.json'
+    delete:
+      tags: [Projects]
+      operationId: deleteProject
+      summary: Delete a project
+      responses:
+        '204':
+          description: Project deleted
+
+  /api/v1/projects/{project_id}/upload-session:
+    post:
+      tags: [Uploads]
+      operationId: createUploadSession
+      summary: Create an upload session for cloud or desktop uploads
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [filename, media_type, size_bytes]
+              properties:
+                filename: { type: string }
+                media_type: { type: string }
+                size_bytes: { type: integer, minimum: 1 }
+      responses:
+        '201':
+          description: Upload session
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [upload_id, upload_url]
+                properties:
+                  upload_id: { type: string }
+                  upload_url: { type: string, format: uri }
+                  expires_at: { type: string, format: date-time }
+
+  /api/v1/projects/{project_id}/source:
+    post:
+      tags: [Projects]
+      operationId: uploadSourceAudio
+      summary: Upload source audio directly
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '201':
+          description: Source artifact
+          content:
+            application/json:
+              schema:
+                $ref: './artifact.schema.json'
+
+  /api/v1/projects/{project_id}/reference:
+    post:
+      tags: [Projects]
+      operationId: uploadReferenceAudio
+      summary: Upload a Seed-VC reference audio
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '201':
+          description: Reference artifact
+          content:
+            application/json:
+              schema:
+                $ref: './artifact.schema.json'
+
+  /api/v1/uploads/{upload_id}/complete:
+    post:
+      tags: [Uploads]
+      operationId: completeUpload
+      summary: Complete an upload session and create an artifact
+      parameters:
+        - in: path
+          name: upload_id
+          required: true
+          schema: { type: string }
+      responses:
+        '201':
+          description: Uploaded artifact
+          content:
+            application/json:
+              schema:
+                $ref: './artifact.schema.json'
+
+  /api/v1/projects/{project_id}/separation:
+    post:
+      tags: [Projects, Jobs]
+      operationId: startSeparation
+      summary: Start audio-separator separation
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model_id, preset]
+              properties:
+                model_id: { type: string }
+                preset: { type: string }
+                denoise: { type: boolean, default: false }
+                dereverb: { type: boolean, default: false }
+      responses:
+        '202':
+          description: Separation job created
+          content:
+            application/json:
+              schema:
+                $ref: './job.schema.json'
+
+  /api/v1/projects/{project_id}/conversion:
+    post:
+      tags: [Projects, Jobs]
+      operationId: startVoiceConversion
+      summary: Start Seed-VC conversion
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [engine, vocal_artifact_id, reference_artifact_id]
+              properties:
+                engine: { type: string, enum: [seedvc], default: seedvc }
+                vocal_artifact_id: { type: string }
+                voice_model_id:
+                  type: [string, 'null']
+                  description: Seed-VC model ID. Supported values are seedvc-small-wavenet and seedvc-base-f0.
+                index_model_id: { type: [string, 'null'] }
+                reference_artifact_id:
+                  type: string
+                  description: Artifact ID returned by the reference upload endpoint.
+                f0_method: { type: [string, 'null'] }
+                pitch_shift: { type: integer, minimum: -24, maximum: 24, default: 0 }
+                index_rate: { type: number, minimum: 0, maximum: 1 }
+                protect: { type: number, minimum: 0, maximum: 1 }
+                diffusion_steps: { type: integer, minimum: 1, maximum: 200, default: 30 }
+                length_adjust: { type: number, minimum: 0.5, maximum: 2.0, default: 1.0 }
+                inference_cfg_rate: { type: number, minimum: 0, maximum: 2.0, default: 0.7 }
+                f0_condition: { type: boolean, default: false }
+                auto_f0_adjust: { type: boolean, default: false }
+      responses:
+        '202':
+          description: Conversion job created
+          content:
+            application/json:
+              schema:
+                $ref: './job.schema.json'
+
+  /api/v1/projects/{project_id}/conversion/preview:
+    post:
+      tags: [Projects, Jobs]
+      operationId: startVoiceConversionPreview
+      summary: Start a Seed-VC preview for a selected segment
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [engine, vocal_artifact_id, reference_artifact_id, segment_start_ms, segment_end_ms]
+              properties:
+                engine: { type: string, enum: [seedvc], default: seedvc }
+                vocal_artifact_id: { type: string }
+                reference_artifact_id: { type: string }
+                voice_model_id:
+                  type: [string, 'null']
+                  description: Seed-VC model ID. Supported values are seedvc-small-wavenet and seedvc-base-f0.
+                diffusion_steps: { type: integer, minimum: 1, maximum: 200, default: 30 }
+                length_adjust: { type: number, minimum: 0.5, maximum: 2.0, default: 1.0 }
+                inference_cfg_rate: { type: number, minimum: 0, maximum: 2.0, default: 0.7 }
+                f0_condition: { type: boolean, default: false }
+                auto_f0_adjust: { type: boolean, default: false }
+                pitch_shift: { type: integer, minimum: -24, maximum: 24, default: 0 }
+                segment_start_ms: { type: integer, minimum: 0, default: 0 }
+                segment_end_ms: { type: integer, minimum: 1000, maximum: 60000, default: 15000 }
+      responses:
+        '202':
+          description: Preview conversion job created
+          content:
+            application/json:
+              schema:
+                $ref: './job.schema.json'
+
+  /api/v1/projects/{project_id}/tts:
+    post:
+      tags: [Projects, Jobs, TTS]
+      operationId: startTts
+      summary: Start local CosyVoice text-to-speech synthesis
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text, prompt_artifact_id]
+              properties:
+                model_id: { type: string, default: cosyvoice3-fun-0.5b }
+                text: { type: string, minLength: 1, maxLength: 10000 }
+                mode: { type: string, enum: [zero_shot, cross_lingual, instruct], default: zero_shot }
+                prompt_artifact_id:
+                  type: string
+                  description: Artifact ID from the reference upload endpoint. Source artifacts are also accepted.
+                prompt_text: { type: [string, 'null'], maxLength: 2000 }
+                instruction: { type: [string, 'null'], maxLength: 2000 }
+                speed: { type: number, minimum: 0.5, maximum: 2.0, default: 1.0 }
+                seed: { type: [integer, 'null'], minimum: 0, maximum: 2147483647 }
+                fp16: { type: boolean, default: true }
+                text_frontend: { type: boolean, default: false }
+      responses:
+        '202':
+          description: TTS job created
+          content:
+            application/json:
+              schema:
+                $ref: './job.schema.json'
+
+  /api/v1/projects/{project_id}/mix:
+    post:
+      tags: [Projects, Jobs]
+      operationId: startMixing
+      summary: Mix converted vocal with instrumental
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [vocal_artifact_id, instrumental_artifact_id]
+              properties:
+                vocal_artifact_id: { type: string }
+                instrumental_artifact_id: { type: string }
+                vocal_gain_db: { type: number, default: 0 }
+                instrumental_gain_db: { type: number, default: 0 }
+                fade_in_ms: { type: integer, minimum: 0, default: 0 }
+                fade_out_ms: { type: integer, minimum: 0, default: 0 }
+                auto_loudness: { type: boolean, default: false }
+                format: { type: string, enum: [wav, mp3], default: wav }
+                sample_rate: { type: integer, enum: [22050, 44100, 48000], default: 44100 }
+                preset: { type: string, enum: [standard, natural, clear, soft], default: standard }
+                auto_balance: { type: [boolean, 'null'], default: null }
+                music_ducking: { type: [boolean, 'null'], default: null }
+                ducking_db: { type: [number, 'null'], minimum: 0, maximum: 12, default: null }
+                clarity: { type: [number, 'null'], minimum: 0, maximum: 1, default: null }
+                naturalness: { type: [number, 'null'], minimum: 0, maximum: 1, default: null }
+      responses:
+        '202':
+          description: Mixing job created
+          content:
+            application/json:
+              schema:
+                $ref: './job.schema.json'
+
+  /api/v1/mix/presets:
+    get:
+      tags: [Mixing]
+      operationId: listMixPresets
+      summary: List simple mix presets and control ranges
+      responses:
+        '200':
+          description: Mix preset list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, controls]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name, description, defaults]
+                      properties:
+                        id: { type: string, enum: [standard, natural, clear, soft] }
+                        name: { type: string }
+                        description: { type: string }
+                        defaults: { type: object }
+                  controls: { type: object }
+
+  /api/v1/projects/{project_id}/mix/preview:
+    post:
+      tags: [Projects, Jobs, Mixing]
+      operationId: startMixPreview
+      summary: Render a short mix preview
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [vocal_artifact_id, instrumental_artifact_id, segment_start_ms, segment_end_ms]
+              properties:
+                vocal_artifact_id: { type: string }
+                instrumental_artifact_id: { type: string }
+                segment_start_ms: { type: integer, minimum: 0 }
+                segment_end_ms: { type: integer, minimum: 1000 }
+                vocal_gain_db: { type: number, minimum: -24, maximum: 24, default: 0 }
+                instrumental_gain_db: { type: number, minimum: -24, maximum: 24, default: 0 }
+                fade_in_ms: { type: integer, minimum: 0, default: 0 }
+                fade_out_ms: { type: integer, minimum: 0, default: 0 }
+                auto_loudness: { type: boolean, default: false }
+                format: { type: string, enum: [wav, mp3], default: wav }
+                sample_rate: { type: integer, enum: [22050, 44100, 48000], default: 44100 }
+                preset: { type: string, enum: [standard, natural, clear, soft], default: standard }
+                auto_balance: { type: [boolean, 'null'], default: null }
+                music_ducking: { type: [boolean, 'null'], default: null }
+                ducking_db: { type: [number, 'null'], minimum: 0, maximum: 12, default: null }
+                clarity: { type: [number, 'null'], minimum: 0, maximum: 1, default: null }
+                naturalness: { type: [number, 'null'], minimum: 0, maximum: 1, default: null }
+      responses:
+        '202':
+          description: Mix preview job created
+          content:
+            application/json:
+              schema:
+                $ref: './job.schema.json'
+
+  /api/v1/projects/{project_id}/artifacts:
+    get:
+      tags: [Projects]
+      operationId: listProjectArtifacts
+      summary: List project artifacts
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Artifact list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: './artifact.schema.json'
+
+  /api/v1/jobs/{job_id}:
+    get:
+      tags: [Jobs]
+      operationId: getJob
+      summary: Get job status
+      parameters:
+        - in: path
+          name: job_id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Job status
+          content:
+            application/json:
+              schema:
+                $ref: './job.schema.json'
+
+  /api/v1/jobs/{job_id}/cancel:
+    post:
+      tags: [Jobs]
+      operationId: cancelJob
+      summary: Cancel a job
+      parameters:
+        - in: path
+          name: job_id
+          required: true
+          schema: { type: string }
+      responses:
+        '202':
+          description: Cancellation requested
+          content:
+            application/json:
+              schema:
+                $ref: './job.schema.json'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, request_id]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            details: { type: object }
+            request_id: { type: string }

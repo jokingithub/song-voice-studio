@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://song-voice-studio.local/contracts/project.schema.json",
+  "title": "Project",
+  "type": "object",
+  "required": ["id", "name", "mode", "status", "created_at", "updated_at"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "mode": {
+      "type": "string",
+      "enum": ["song_conversion", "realtime_conversion", "text_dubbing"]
+    },
+    "status": {
+      "type": "string",
+      "enum": ["draft", "running", "separated", "converted", "mixed", "completed", "failed", "cancelled"]
+    },
+    "deployment_mode": {
+      "type": "string",
+      "enum": ["desktop", "cloud"]
+    },
+    "source_artifact_id": { "type": ["string", "null"] },
+    "separation": { "type": ["object", "null"] },
+    "conversion": { "type": ["object", "null"] },
+    "mixing": { "type": ["object", "null"] },
+    "created_at": { "type": "string", "format": "date-time" },
+    "updated_at": { "type": "string", "format": "date-time" }
+  },
+  "additionalProperties": false
+}
