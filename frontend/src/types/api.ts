@@ -200,7 +200,7 @@ export interface SeparationParams {
 
 export interface RvcParams {
   voice_id: string;
-  f0_method: 'rmvpe' | 'crepe' | 'fcpe';
+  f0_method: 'rmvpe' | 'crepe' | 'harvest' | 'pm';
   pitch_shift: number;
   index_rate: number;
   protect: number;
@@ -221,7 +221,11 @@ export interface ConversionRequestPayload {
   engine: 'seedvc' | 'rvc';
   vocal_artifact_id: string;
   voice_model_id?: string | null;
+  index_model_id?: string | null;
   reference_artifact_id?: string | null;
+  f0_method?: 'rmvpe' | 'crepe' | 'harvest' | 'pm' | null;
+  index_rate?: number;
+  protect?: number;
   pitch_shift: number;
   diffusion_steps: number;
   length_adjust: number;

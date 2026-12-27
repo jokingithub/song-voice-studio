@@ -42,6 +42,8 @@ input.source_audio
 
 输入是分离后的人声和目标 RVC 模型。输出是变声人声。
 
+当前实现通过 backend/rvc_runner.py 在独立 RVC Python 环境中调用 rvc-python。RVC 音色模型从 models/downloads/rvc 递归扫描，.pth 是必需文件，旁边的 .index 文件会自动关联。基础 Hubert 和 RMVPE 文件由模型管理接口下载到 rvc/base_model。POST /api/v1/projects/{project_id}/conversion 和 /conversion/preview 已经可以根据 engine=rvc 创建整首转换或片段试听任务。
+
 需要校验：
 
 - .pth 文件
@@ -51,6 +53,8 @@ input.source_audio
 - 半音升降范围
 - Index Rate
 - Protect
+
+当前运行器支持 rmvpe、crepe、harvest 和 pm，FCPE 仍需单独的推理实现。RVC 依赖通过 backend/requirements-rvc.txt 安装，避免与 Seed-VC 和主 API 环境发生版本冲突。
 
 ## Seed-VC 适配器
 

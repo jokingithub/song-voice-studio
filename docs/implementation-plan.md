@@ -37,11 +37,13 @@
 
 ## 阶段四接入 RVC
 
-- 完成 RvcEngine
-- 扫描 pth 和 index 文件
-- 支持 RMVPE
-- 支持 Index Rate 和 Protect
-- 保存 RVC 音色到音色库
+- [x] 完成 RvcEngine 适配层和独立 runner
+- [x] 扫描 pth 和 index 文件
+- [x] 接入 RMVPE、CREPE、Harvest 和 PM
+- [x] 支持 Index Rate 和 Protect
+- [x] 接入整首转换、片段试听和产物登记
+- [ ] 接入 RVC 音色上传界面和音色库持久化
+- [ ] 在独立环境安装 rvc-python 并使用真实 .pth 模型完成 GPU 验收
 
 验收结果是用户可以在同一页面切换 RVC 和 Seed-VC。
 
