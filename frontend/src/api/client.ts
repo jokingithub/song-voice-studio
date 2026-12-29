@@ -291,6 +291,19 @@ export class StudioApiClient {
   }
 
   async listReferenceVault(limitProjects = 25): Promise<ReferenceVaultItem[]> {
+    const res = await fetch(`${this.baseUrl}/api/v1/references?limit_projects=${limitProjects}`, {
+      headers: this.headers(),
+    });
+    if (res.ok) {
+      const { items }: { items: ReferenceVaultItem[] } = await res.json();
+      return decorateVaultItems(items.map((item) => ({
+        ...item,
+        download_url: this.artifactDownloadUrl(item.artifact_id),
+      })));
+    }
+    if (res.status !== 404) throw await this.extractError(res, '获取音色库失败');
+
+    // Older remote servers expose references only through each project.
     const { items: projects } = await this.listProjects(1, limitProjects);
     const seen = new Set<string>();
     const results: ReferenceVaultItem[] = [];
@@ -331,6 +344,14 @@ export class StudioApiClient {
       headers: this.headers(),
     });
     if (!res.ok) throw await this.extractError(res, '获取项目列表失败');
+    return res.json();
+  }
+
+  async getProject(projectId: string): Promise<Project> {
+    const res = await fetch(`${this.baseUrl}/api/v1/projects/${projectId}`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw await this.extractError(res, '获取项目失败');
     return res.json();
   }
 
@@ -444,21 +465,9 @@ export class StudioApiClient {
       method: 'POST',
       headers: this.headers({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
+        ...params,
         vocal_artifact_id: vocalArtifactId,
         instrumental_artifact_id: instrumentalArtifactId,
-        preset: params.preset,
-        vocal_gain_db: params.vocal_gain_db,
-        instrumental_gain_db: params.instrumental_gain_db,
-        auto_balance: params.auto_balance,
-        music_ducking: params.music_ducking,
-        ducking_db: params.ducking_db,
-        clarity: params.clarity,
-        naturalness: params.naturalness,
-        fade_in_ms: params.fade_in_ms,
-        fade_out_ms: params.fade_out_ms,
-        auto_loudness: params.auto_loudness,
-        format: params.format,
-        sample_rate: params.sample_rate,
         segment_start_ms: segmentStartMs,
         segment_end_ms: segmentEndMs,
       }),
@@ -477,24 +486,20 @@ export class StudioApiClient {
       method: 'POST',
       headers: this.headers({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
+        ...params,
         vocal_artifact_id: vocalArtifactId,
         instrumental_artifact_id: instrumentalArtifactId,
-        preset: params.preset,
-        vocal_gain_db: params.vocal_gain_db,
-        instrumental_gain_db: params.instrumental_gain_db,
-        auto_balance: params.auto_balance,
-        music_ducking: params.music_ducking,
-        ducking_db: params.ducking_db,
-        clarity: params.clarity,
-        naturalness: params.naturalness,
-        fade_in_ms: params.fade_in_ms,
-        fade_out_ms: params.fade_out_ms,
-        auto_loudness: params.auto_loudness,
-        format: params.format,
-        sample_rate: params.sample_rate,
       }),
     });
     if (!res.ok) throw await this.extractError(res, '启动混音导出失败');
+    return res.json();
+  }
+
+  async cancelJob(jobId: string): Promise<Job> {
+    const res = await fetch(this.baseUrl + '/api/v1/jobs/' + encodeURIComponent(jobId) + '/cancel', {
+      method: 'POST', headers: this.headers(),
+    });
+    if (!res.ok) throw await this.extractError(res, '取消任务失败');
     return res.json();
   }
 
@@ -545,8 +550,9 @@ export class StudioApiClient {
     return res.json();
   }
 
-  artifactDownloadUrl(artifactId: string): string {
-    return `${this.baseUrl}/api/v1/artifacts/${artifactId}/download`;
+  artifactDownloadUrl(artifactId: string, pitchShift = 0): string {
+    const query = pitchShift ? '?pitch_shift=' + pitchShift : '';
+    return `${this.baseUrl}/api/v1/artifacts/${artifactId}/download` + query;
   }
 
   websocketUrl(path: string): string {

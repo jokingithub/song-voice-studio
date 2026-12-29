@@ -97,8 +97,10 @@ export interface Project {
 }
 
 export interface Artifact {
+  conversion?: Partial<ConversionRequestPayload>;
   id: string;
   project_id: string;
+  source_artifact_id?: string | null;
   kind: ArtifactKind;
   filename: string;
   media_type: string;
@@ -258,6 +260,7 @@ export interface SeedVcParams {
 
 export interface ConversionRequestPayload {
   engine: 'seedvc' | 'rvc';
+  use_index?: boolean;
   vocal_artifact_id: string;
   voice_model_id?: string | null;
   index_model_id?: string | null;
@@ -274,6 +277,8 @@ export interface ConversionRequestPayload {
 }
 
 export interface ConversionPreviewRequestPayload extends ConversionRequestPayload {
+  instrumental_artifact_id?: string;
+  instrumental_pitch_shift?: number;
   segment_start_ms: number;
   segment_end_ms: number;
 }
@@ -356,6 +361,8 @@ export interface MixPresetsResponse {
 }
 
 export interface MixRequest {
+  instrumental_pitch_shift?: number;
+  original_vocal_artifact_id?: string;
   vocal_artifact_id: string;
   instrumental_artifact_id: string;
   preset?: MixPresetId;
@@ -379,6 +386,8 @@ export interface MixPreviewRequest extends MixRequest {
 }
 
 export interface MixParams {
+  instrumental_pitch_shift?: number;
+  original_vocal_artifact_id?: string;
   preset: MixPresetId;
   vocal_gain_db: number;
   instrumental_gain_db: number;
