@@ -7,6 +7,15 @@
   "properties": {
     "id": { "type": "string", "minLength": 1 },
     "project_id": { "type": "string", "minLength": 1 },
+    "source_artifact_id": { "type": ["string", "null"] },
+    "conversion": {
+      "type": ["object", "null"],
+      "description": "Recorded conversion settings for a rendered vocal. Older jobs may lack pitch data.",
+      "properties": {
+        "engine": { "type": "string", "enum": ["seedvc", "rvc"] },
+        "pitch_shift": { "type": "integer", "minimum": -24, "maximum": 24 }
+      }
+    },
     "kind": {
       "type": "string",
       "enum": ["source", "reference", "vocals", "instrumental", "converted_vocal", "mix", "preview", "tts", "model"]

@@ -2,19 +2,29 @@
 
 这个后端提供项目上传、audio-separator 分离任务、RVC 与 Seed-VC 人声转换、CosyVoice3 本地 TTS 和结果查询。
 
+## 代码入口
+
+- [main.py](app/main.py) 装配 FastAPI，[api/router.py](app/api/router.py) 注册业务路由。HTTP 和 WebSocket 通过 [dependencies.py](app/dependencies.py) 共享服务资源。
+- [services](app/services/) 处理任务，[jobs](app/jobs/) 管理调度和取消，[core](app/core/) 管理配置、SQLite 和本地存储。
+- [engines](app/engines/) 适配各模型，[workers](workers/) 提供独立进程入口。[model_management](app/model_management/) 管理模型清单、导入、下载与安装。
+
+新增模块的文件归属、接口约定和验收要求见[项目结构与代码规范](../docs/project-structure.md#后端规范)。
+
 ## 安装依赖
 
 在项目根目录执行下面的命令。
 
-powershell
+~~~powershell
 python -m pip install -r backend/requirements.txt
+~~~
 
 CosyVoice 使用独立环境时，再在该环境执行 python -m pip install -r backend/requirements-tts.txt。请通过 SONG_VOICE_COSYVOICE_PYTHON 指向 CosyVoice 的独立 Python 环境，后端不会依赖某台机器的固定目录。
 
 ## 启动服务
 
-powershell
+~~~powershell
 python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
+~~~
 
 默认会从项目的 models/downloads/uvr5 读取 BS-RoFormer 模型。运行时数据和 SQLite 数据库保存在项目的 runtime 目录。
 
@@ -24,9 +34,18 @@ Seed-VC 权重和本地依赖从 models/downloads/seed-vc 读取。模型管理�
 
 RVC 音色模型放在 models/downloads/rvc/ 下。每个音色至少需要一个 .pth 文件，可选同名 .index 文件。模型管理页中的 rvc-base-assets 会先从 Hugging Face 下载 hubert_base.pt 和 rmvpe.pt。如果主下载源失败，Hubert 会尝试直接下载，RMVPE 会回退到魔搭 jaman21/rmvpe，文件最终放入 rvc/base_model/。RVC 推理使用独立 Python 环境，先执行 python -m pip install -r backend/requirements-rvc.txt，再通过 SONG_VOICE_RVC_PYTHON 指向该环境中的 Python。实时页的 RVC 模式通过 /api/v1/realtime/rvc 使用同一套模型和基础资源进行麦克风分块推理。当前运行器支持 RMVPE、CREPE、Harvest 和 PM。
 
-CosyVoice3 0.5B 权重从 models/downloads/cosyvoice/Fun-CosyVoice3-0.5B 读取。模型管理页可以从 ModelScope 的 FunAudioLLM/Fun-CosyVoice3-0.5B-2512 一键下载完整权重和 tokenizer 文件。CosyVoice 源代码放在 backend/vendor/cosyvoice，默认使用前一个本地工作目录中的 CosyVoice 虚拟环境，也可以通过 SONG_VOICE_COSYVOICE_SOURCE、SONG_VOICE_COSYVOICE_MODEL_ROOT 和 SONG_VOICE_COSYVOICE_PYTHON 覆盖。该模型支持零样本复刻、跨语种复刻和带指令的配音。每次 TTS 任务在独立 Python 进程中加载模型，避免和 Seed-VC 的依赖及显存状态互相污染。
+CosyVoice3 0.5B 权重从 models/downloads/cosyvoice/Fun-CosyVoice3-0.5B 读取。模型管理页可以从 ModelScope 的 FunAudioLLM/Fun-CosyVoice3-0.5B-2512 一键下载完整权重和 tokenizer 文件。开发时将 CosyVoice 源代码放在 `backend/vendor/cosyvoice`。后端优先查找随包的 `runtime/py-tts/python.exe`，再查找源码父目录和项目根目录下的虚拟环境。可通过 `SONG_VOICE_COSYVOICE_SOURCE`、`SONG_VOICE_COSYVOICE_MODEL_ROOT` 和 `SONG_VOICE_COSYVOICE_PYTHON` 覆盖路径。该模型支持零样本复刻、跨语种复刻和带指令的配音。每次 TTS 任务在独立 Python 进程中加载模型，避免和 Seed-VC 的依赖及显存状态互相污染。
 
 实时变声使用 GET /api/v1/realtime/capabilities 查看能力。优先使用 seedvc-realtime（XLSR Tiny）模型，未安装时可以使用 seedvc-small-wavenet 作为实验性流式回退。实时推理要求 Seed-VC 专用 Python 环境具备 CUDA 或 Apple MPS，音频通过 WebSocket /api/v1/realtime/seedvc 以 float32 little-endian 单声道分块传输。回退模型会自动使用 FP32，专用实时模型才会启用请求中的 FP16。回退模型可以验证流式链路，但需要在目标 GPU 上实测推理耗时。
+
+## 后端回归检查
+
+在仓库根目录使用 Python 3.11 执行以下命令。测试使用临时数据库、临时模型目录和合成音频，测试依赖见 [CI 配置](../.github/workflows/ci.yml)。
+
+~~~powershell
+python -m compileall -q backend/desktop_server.py backend/app backend/workers
+python -m unittest discover -s backend/tests -v
+~~~
 
 ## 分离流程
 

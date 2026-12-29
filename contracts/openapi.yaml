@@ -215,6 +215,41 @@ paths:
         '201':
           description: Voice created
 
+  /api/v1/references:
+    get:
+      tags: [Projects]
+      operationId: listReferences
+      summary: List distinct reference recordings from recent projects, newest first
+      parameters:
+        - in: query
+          name: limit_projects
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+      responses:
+        '200':
+          description: Reference recordings
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [artifact_id, project_id, project_name, filename, created_at, download_url]
+                      properties:
+                        artifact_id: { type: string }
+                        project_id: { type: string }
+                        project_name: { type: string }
+                        filename: { type: string }
+                        sha256: { type: [string, 'null'] }
+                        duration_ms: { type: [integer, 'null'] }
+                        sample_rate: { type: [integer, 'null'] }
+                        size_bytes: { type: [integer, 'null'] }
+                        created_at: { type: string, format: date-time }
+                        download_url: { type: string }
+
   /api/v1/projects:
     get:
       tags: [Projects]
@@ -421,10 +456,9 @@ paths:
           application/json:
             schema:
               type: object
-              required: [model_id, preset]
               properties:
-                model_id: { type: string }
-                preset: { type: string }
+                model_id: { type: string, default: bs-roformer }
+                preset: { type: string, enum: [vocal_quality, fast_preview, karaoke_clean], default: vocal_quality }
                 denoise: { type: boolean, default: false }
                 dereverb: { type: boolean, default: false }
       responses:
@@ -466,8 +500,9 @@ paths:
                   type: [string, 'null']
                   description: RVC pitch extractor. The local runner supports rmvpe, crepe, harvest and pm.
                 pitch_shift: { type: integer, minimum: -24, maximum: 24, default: 0 }
-                index_rate: { type: number, minimum: 0, maximum: 1, default: 0.75 }
-                protect: { type: number, minimum: 0, maximum: 1, default: 0.33 }
+                use_index: { type: boolean, default: true, description: Set false to disable RVC index retrieval. }
+                index_rate: { type: number, minimum: 0, maximum: 1, default: 0 }
+                protect: { type: number, minimum: 0, maximum: 1, default: 0.5 }
                 diffusion_steps: { type: integer, minimum: 1, maximum: 200, default: 30 }
                 length_adjust: { type: number, minimum: 0.5, maximum: 2.0, default: 1.0 }
                 inference_cfg_rate: { type: number, minimum: 0, maximum: 2.0, default: 0.7 }
@@ -509,16 +544,19 @@ paths:
                   description: Seed-VC model ID or the scanned RVC .pth model ID.
                 index_model_id: { type: [string, 'null'] }
                 f0_method: { type: [string, 'null'] }
-                index_rate: { type: number, minimum: 0, maximum: 1, default: 0.75 }
-                protect: { type: number, minimum: 0, maximum: 1, default: 0.33 }
+                use_index: { type: boolean, default: true, description: Set false to disable RVC index retrieval. }
+                index_rate: { type: number, minimum: 0, maximum: 1, default: 0 }
+                protect: { type: number, minimum: 0, maximum: 1, default: 0.5 }
                 diffusion_steps: { type: integer, minimum: 1, maximum: 200, default: 30 }
                 length_adjust: { type: number, minimum: 0.5, maximum: 2.0, default: 1.0 }
                 inference_cfg_rate: { type: number, minimum: 0, maximum: 2.0, default: 0.7 }
                 f0_condition: { type: boolean, default: false }
                 auto_f0_adjust: { type: boolean, default: false }
                 pitch_shift: { type: integer, minimum: -24, maximum: 24, default: 0 }
+                instrumental_artifact_id: { type: [string, 'null'], description: Include a separate mix of the converted excerpt with this backing stem. }
+                instrumental_pitch_shift: { type: [integer, 'null'], minimum: -24, maximum: 24, description: Defaults to the vocal shift except for whole octaves. }
                 segment_start_ms: { type: integer, minimum: 0, default: 0 }
-                segment_end_ms: { type: integer, minimum: 1000, maximum: 60000, default: 15000 }
+                segment_end_ms: { type: integer, minimum: 1000, default: 15000, description: Up to 60000 ms after segment_start_ms. }
       responses:
         '202':
           description: Preview conversion job created
@@ -585,6 +623,8 @@ paths:
               properties:
                 vocal_artifact_id: { type: string }
                 instrumental_artifact_id: { type: string }
+                instrumental_pitch_shift: { type: integer, minimum: -24, maximum: 24, default: 0 }
+                original_vocal_artifact_id: { type: [string, 'null'], description: Match this original vocal's level before manual gain and ducking. }
                 vocal_gain_db: { type: number, default: 0 }
                 instrumental_gain_db: { type: number, default: 0 }
                 fade_in_ms: { type: integer, minimum: 0, default: 0 }
@@ -652,6 +692,8 @@ paths:
               properties:
                 vocal_artifact_id: { type: string }
                 instrumental_artifact_id: { type: string }
+                instrumental_pitch_shift: { type: integer, minimum: -24, maximum: 24, default: 0 }
+                original_vocal_artifact_id: { type: [string, 'null'] }
                 segment_start_ms: { type: integer, minimum: 0 }
                 segment_end_ms: { type: integer, minimum: 1000 }
                 vocal_gain_db: { type: number, minimum: -24, maximum: 24, default: 0 }
@@ -685,6 +727,10 @@ paths:
           name: project_id
           required: true
           schema: { type: string }
+        - in: query
+          name: include_history
+          description: Include previous sources and superseded renders.
+          schema: { type: boolean, default: false }
       responses:
         '200':
           description: Artifact list
@@ -698,6 +744,25 @@ paths:
                     type: array
                     items:
                       $ref: './artifact.schema.json'
+
+  /api/v1/artifacts/{artifact_id}/download:
+    get:
+      operationId: downloadArtifact
+      summary: Download an audio artifact or monitor a pitch-shifted instrumental
+      parameters:
+        - in: path
+          name: artifact_id
+          required: true
+          schema: { type: string }
+        - in: query
+          name: pitch_shift
+          schema: { type: integer, minimum: -24, maximum: 24, default: 0 }
+      responses:
+        '200':
+          description: Audio file
+          content:
+            audio/*:
+              schema: { type: string, format: binary }
 
   /api/v1/jobs/{job_id}:
     get:

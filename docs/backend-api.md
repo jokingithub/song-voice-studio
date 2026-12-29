@@ -6,10 +6,9 @@
 
 - JSON 请求和响应使用 UTF-8。
 - 音频文件通过 multipart 或预签名 URL 上传。
-- 长任务立即返回 job_id，不阻塞 HTTP 请求。
-- 任务进度通过 WebSocket 推送，前端也可以轮询任务状态。
+- 桌面端长任务返回 HTTP 202 和任务对象，使用其中的 `id` 轮询 `GET /api/v1/jobs/{job_id}`。
 - 云端接口使用 Bearer Token。
-- 桌面接口默认只监听本机地址。
+- 桌面接口默认只监听本机地址。HTTP 和 WebSocket 接受同源、本机回环地址以及 Tauri 页面。独立部署的前端可通过后端环境变量 `SONG_VOICE_ALLOWED_ORIGINS` 添加网页来源，多个来源以逗号分隔，包含协议和端口。
 
 ## 系统状态
 
@@ -78,6 +77,14 @@ Content-Type: multipart/form-data
 POST /api/v1/uploads/{upload_id}/complete
 ~~~
 
+## 项目音轨与音色库
+
+`GET /api/v1/projects/{project_id}/artifacts` 默认返回当前原唱的音轨和可复用的参考音频、TTS 产物。重新分离后，默认列表会隐藏上一次分离后的变声、试听和混音结果。生成新的变声人声后，默认列表只显示这次变声之后生成的混音。替换原唱会重置项目进度。
+
+使用 `?include_history=true` 可以查看包含旧版本的全部产物，按返回的 `download_url` 下载对应文件。`source_artifact_id` 标明对应原唱。旧数据库首次升级时按音频登记顺序关联原唱。
+
+`GET /api/v1/references?limit_projects=25` 一次返回最近 25 个项目的参考音频，相同内容保留最近一次登记。项目数可设为 1 至 100。
+
 ## 开始分离
 
 ~~~http
@@ -87,21 +94,25 @@ Content-Type: application/json
 
 ~~~json
 {
-  "model_id": "uvr5-vocal-quality",
+  "model_id": "bs-roformer",
   "preset": "vocal_quality",
   "denoise": false,
   "dereverb": false
 }
 ~~~
 
-响应返回任务：
+`preset` 可选 `fast_preview`、`vocal_quality`（默认）和 `karaoke_clean`，分别使用不同的分块重叠参数。相同配置可复用模型，空闲 60 秒或切换引擎时释放。
+
+响应示例
 
 ~~~json
 {
-  "job_id": "job_001",
+  "id": "job_001",
   "project_id": "project_001",
+  "type": "separation",
   "status": "queued",
-  "stage": "separating"
+  "stage": "validating",
+  "progress": 0
 }
 ~~~
 
@@ -121,7 +132,7 @@ POST /api/v1/projects/{project_id}/conversion
 Content-Type: application/json
 ~~~
 
-RVC 请求示例：
+RVC 整首转换与试听均支持 `use_index`。设为 `false` 时跳过索引检索。启用时可传模型列表中的 `index_model_id` 及大于零的 `index_rate`，后者默认值为 0。
 
 ~~~json
 {
@@ -176,6 +187,8 @@ Content-Type: application/json
 ~~~
 
 试听结果会以 `preview` artifact 登记，任务 metrics 返回 `preview_artifact_id`。片段范围按 vocals artifact 的时间轴计算，单次最长 60 秒。
+
+传入同项目的 `instrumental_artifact_id` 可同时获得带伴奏的 `preview_mix_artifact_id`。系统截取同一时间段的伴奏并匹配原始人声音量。可用 `instrumental_pitch_shift` 指定伴奏升降的半音数，省略时跟随人声的手动移调，整八度时沿用原伴奏。
 
 ## CosyVoice3 TTS
 
@@ -238,6 +251,10 @@ Content-Type: application/json
 ~~~
 
 字段 preset 可以使用 standard、natural、clear 或 soft。字段 auto_balance、music_ducking、ducking_db、clarity 和 naturalness 省略时使用预设值。前端传入这些字段后会覆盖预设中的对应值。
+
+混音和混音试听均支持 `original_vocal_artifact_id`。传入当前项目分离出的原始人声时，系统优先匹配其均方根电平，再应用手动增益和伴奏退让。省略该字段时使用预设的平衡逻辑。
+
+工作台从已生成干声的 `conversion.pitch_shift` 读取移调记录。监听用 `GET /api/v1/artifacts/{artifact_id}/download?pitch_shift=7`，导出向 `instrumental_pitch_shift` 传同一数值。两个接口共用移调后的伴奏，范围为 −24 到 +24 半音，默认使用原调。旧版缺少移调记录时，可在对比试听和混音导出页手选伴奏调高。
 
 试听接口只处理选中的一小段，返回的任务 metrics 中会提供 mix_artifact_id。
 
@@ -381,28 +398,11 @@ WebSocket /api/v1/realtime/rvc
 POST /api/v1/jobs/{job_id}/cancel
 ~~~
 
-## 任务事件
+单个后端进程内，离线推理和实时会话共用一个执行位置，CPU 混音最多并行两项。取消排队任务会立即移出队列。取消执行中的 RVC、Seed-VC 或 CosyVoice 任务会终止推理子进程。分离和混音在当前计算结束后释放资源，取消后丢弃输出。重复取消返回当前任务状态。
 
-~~~text
-WebSocket /api/v1/jobs/{job_id}/events
-~~~
+推理子进程默认超时为 7200 秒，环境变量 `SONG_VOICE_INFERENCE_TIMEOUT_SECONDS` 可调整，设为 0 可关闭超时。重启后，中断的任务标记为 `failed`，错误码为 `JOB_INTERRUPTED`，可重新提交。
 
-事件示例：
-
-~~~json
-{
-  "event": "progress",
-  "job_id": "job_001",
-  "status": "running",
-  "stage": "converting",
-  "progress": 62,
-  "message": "正在转换人声",
-  "metrics": {
-    "gpu_memory_used_mb": 8420,
-    "gpu_memory_total_mb": 12288
-  }
-}
-~~~
+`POST /api/v1/settings/cleanup-previews` 清理已结束任务的试听文件和对应记录，返回删除数量及释放空间。
 
 ## 统一错误格式
 

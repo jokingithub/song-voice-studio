@@ -4,6 +4,7 @@ Thank you for helping maintain Song Voice Studio. Contributions are welcome for 
 
 ## Before you start
 
+- For new features and refactors, check module ownership and the relevant acceptance criteria. See the [coding standards](docs/project-structure.md) and [implementation plan](docs/implementation-plan.md), both in Chinese.
 - Search existing Issues and Pull Requests before starting work.
 - Open an Issue first for a large feature or architectural change.
 - Do not commit model weights, user audio, caches, databases, exports, or machine-specific paths.
@@ -66,7 +67,8 @@ pnpm build
 For backend changes, run:
 
 ```powershell
-python -m compileall backend/app
+python -m compileall -q backend/desktop_server.py backend/app backend/workers
+python -m unittest discover -s backend/tests -v
 ```
 
 For every change, run:

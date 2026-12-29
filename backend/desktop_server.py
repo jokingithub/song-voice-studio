@@ -48,41 +48,16 @@ def _setup_logging(log_dir: Path) -> Path:
     return log_file
 
 
-def _is_parent_alive(parent_pid: int) -> bool:
-    if parent_pid <= 0:
-        return True
-    if sys.platform == "win32":
-        import ctypes
-
-        SYNCHRONIZE = 0x00100000
-        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-        STILL_ACTIVE = 259
-        kernel32 = ctypes.windll.kernel32
-        handle = kernel32.OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, False, int(parent_pid))
-        if not handle:
-            return False
-        try:
-            exit_code = ctypes.c_ulong(0)
-            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
-                return False
-            return exit_code.value == STILL_ACTIVE
-        finally:
-            kernel32.CloseHandle(handle)
-    try:
-        os.kill(parent_pid, 0)
-        return True
-    except OSError:
-        return False
-
-
 def _start_parent_watchdog(parent_pid: int, shutdown_fn) -> None:
+    from app.core.processes import is_process_alive
+
     if parent_pid <= 0:
         return
 
     def _watch() -> None:
         while True:
             time.sleep(1.5)
-            if not _is_parent_alive(parent_pid):
+            if not is_process_alive(parent_pid):
                 logging.getLogger("desktop_server").info("Parent process %s exited; shutting down sidecar.", parent_pid)
                 shutdown_fn()
                 time.sleep(3.0)
@@ -118,7 +93,7 @@ def main() -> None:
     if str(backend_dir) not in sys.path:
         sys.path.insert(0, str(backend_dir))
 
-    from app.settings import LOG_DIR
+    from app.core.settings import LOG_DIR
 
     log_file = _setup_logging(LOG_DIR)
     logger = logging.getLogger("desktop_server")

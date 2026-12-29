@@ -76,7 +76,8 @@ runtime/                 User projects and runtime data, ignored by Git
 
 ### Documentation
 
-- [Project structure](docs/project-structure.md)
+- [Project structure and coding standards (Chinese)](docs/project-structure.md)
+- [Implementation plan and acceptance criteria (Chinese)](docs/implementation-plan.md)
 - [System architecture](docs/architecture.md)
 - [Deployment design](docs/deployment.md)
 - [Song conversion workflow](docs/song-conversion-workflow.md)

@@ -111,7 +111,8 @@ runtime/                 用户项目与运行时数据，已加入 .gitignore
 
 ### 文档入口
 
-- [项目结构](docs/project-structure.md)
+- [项目结构与代码规范](docs/project-structure.md)
+- [实施计划与功能验收](docs/implementation-plan.md)
 - [系统架构](docs/architecture.md)
 - [部署设计](docs/deployment.md)
 - [歌曲转换流程](docs/song-conversion-workflow.md)
