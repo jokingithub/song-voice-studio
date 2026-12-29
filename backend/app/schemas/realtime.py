@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class RealtimeStartRequest(BaseModel):
@@ -61,3 +61,45 @@ class RvcRealtimeStartRequest(BaseModel):
         if self.right_context_ms >= self.block_ms:
             raise ValueError("right_context_ms must be shorter than block_ms")
         return self
+
+
+Strength = Annotated[float, Field(ge=0, le=1)]
+EqGain = Annotated[float, Field(ge=-12, le=12)]
+
+
+class RealtimeEffects(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    denoise: Strength = 0
+    low_db: EqGain = 0
+    mid_db: EqGain = 0
+    high_db: EqGain = 0
+    compression: Strength = 0
+    reverb: Strength = 0
+    delay: Strength = 0
+    space: Strength = 0
+    distortion: Strength = 0
+    style: Literal["clean", "electronic", "robot", "phone"] = "clean"
+    vst_id: str | None = Field(default=None, min_length=1, max_length=128)
+    vst_bypass: bool = False
+
+
+class StartRecording(BaseModel):
+    type: Literal["record"]
+    project_id: str = Field(min_length=1)
+    compensation_ms: int = Field(default=0, ge=-2000, le=2000)
+
+
+class TuneRequest(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+    block_ms: int = Field(ge=80, le=400, multiple_of=20)
+    latency_ms: float = Field(ge=0)
+    inference_ms: float = Field(ge=0)
+    dropped_blocks: int = Field(ge=0)
+    buffer_ms: int = Field(ge=0, le=1000)
+    gpu_load: float | None = Field(default=None, ge=0, le=100)
+
+
+class TuneResponse(BaseModel):
+    block_ms: int
+    buffer_ms: int
+    reason: str

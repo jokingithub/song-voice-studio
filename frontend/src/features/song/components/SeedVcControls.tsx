@@ -8,12 +8,14 @@ export interface SeedVcControlsProps {
   form: ConversionFormState;
   seedModels: ModelItem[];
   referenceArtifact?: Artifact;
+  projectReferences?: Artifact[];
   vaultRefs: ReferenceVaultItem[];
   pitchEnabled: boolean;
   autoF0Active: boolean;
   onUpdateForm: (patch: Partial<ConversionFormState>) => void;
   onUploadRef: (file?: File) => void;
   onClearRef: () => void;
+  onSelectProjectRef?: (art: Artifact) => void;
   onReuseVaultRef: (item: ReferenceVaultItem) => void;
 }
 
@@ -21,12 +23,14 @@ export const SeedVcControls: React.FC<SeedVcControlsProps> = ({
   form,
   seedModels,
   referenceArtifact,
+  projectReferences = [],
   vaultRefs,
   pitchEnabled,
   autoF0Active,
   onUpdateForm,
   onUploadRef,
   onClearRef,
+  onSelectProjectRef,
   onReuseVaultRef,
 }) => {
   const refInputRef = useRef<HTMLInputElement | null>(null);
@@ -79,6 +83,27 @@ export const SeedVcControls: React.FC<SeedVcControlsProps> = ({
             />
           </div>
         </div>
+
+        {projectReferences.length > 1 && onSelectProjectRef && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>本项目已上传参考：</span>
+            {projectReferences.map((art) => {
+              const active = referenceArtifact?.id === art.id;
+              return (
+                <button
+                  key={art.id}
+                  type="button"
+                  className={active ? 'btn btn-accent' : 'btn'}
+                  style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                  onClick={() => onSelectProjectRef(art)}
+                  title={`切换到项目参考 ${art.filename} (${art.id.slice(0, 8)})`}
+                >
+                  {art.filename}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {vaultRefs.length > 0 && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>

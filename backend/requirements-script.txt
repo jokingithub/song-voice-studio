@@ -1,0 +1,13 @@
+# Install in SONG_VOICE_SCRIPT_PYTHON (defaults to the CosyVoice interpreter).
+# Install a matching torch and torchaudio pair for CPU or CUDA first.
+# The following one-time downloads populate the Hugging Face cache for offline use.
+# hf download openai/whisper-small config.json model.safetensors
+# hf download Qwen/Qwen2.5-1.5B-Instruct --include "*.json" "*.txt" "*.safetensors"
+# For multiple speakers, also install CosyVoice3 with campplus.onnx in the model manager.
+openai-whisper>=20231117
+safetensors>=0.4
+transformers>=4.51,<5
+scipy>=1.11,<2
+soundfile>=0.12
+# Existing onnxruntime-gpu also supports the CAMPPlus CPU provider.
+onnxruntime>=1.18

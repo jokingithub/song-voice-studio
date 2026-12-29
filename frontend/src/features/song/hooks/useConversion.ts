@@ -1,9 +1,16 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { PollingAbortedError, type PollJobOptions } from '@/hooks/useJobPoller';
-import type { Artifact, ConversionRequestPayload, Job, ModelItem, ReferenceVaultItem } from '@/types/api';
+import type {
+  Artifact,
+  ConversionRequestPayload,
+  ConversionSettings,
+  Job,
+  ModelItem,
+  ReferenceVaultItem,
+} from '@/types/api';
 import { songApi } from '../api';
 import type { AbMode, ConversionFormState, SongArtifactsMap, StepId, TrackKey } from '../types';
-import { buildConversionParams, isPitchEnabled } from '../utils/conversionParams';
+import { buildConversionParams, isPitchEnabled, toConversionRequestPayload } from '../utils/conversionParams';
 
 const INITIAL_CONVERSION_FORM: ConversionFormState = {
   engine: 'seedvc',
@@ -40,6 +47,9 @@ export interface UseConversionOptions {
   setJobProgress: (progress: number) => void;
   setJobMsg: (msg: string) => void;
   setErrorMsg: (msg: string) => void;
+  onReferenceUploaded?: (art: Artifact) => void;
+  onSelectReferenceId?: (referenceArtifactId: string | null | undefined) => void | Promise<void>;
+  onConversionCompleted?: () => void | Promise<void>;
 }
 
 export function useConversion({
@@ -62,8 +72,13 @@ export function useConversion({
   setJobProgress,
   setJobMsg,
   setErrorMsg,
+  onReferenceUploaded,
+  onSelectReferenceId,
+  onConversionCompleted,
 }: UseConversionOptions) {
   const [form, setForm] = useState<ConversionFormState>(INITIAL_CONVERSION_FORM);
+  const activeProjectIdRef = useRef<string | undefined>(projectId);
+  activeProjectIdRef.current = projectId;
 
   const updateForm = useCallback((patch: Partial<ConversionFormState>) => {
     setForm((prev) => ({ ...prev, ...patch }));
@@ -82,23 +97,35 @@ export function useConversion({
     });
   }, []);
 
-  const restoreFromConversion = useCallback((settings?: Partial<ConversionRequestPayload>) => {
+  const restoreFromConversion = useCallback((settings?: Partial<ConversionRequestPayload> | Partial<ConversionSettings>) => {
     setForm((prev) => {
+      const engine = settings?.engine ?? prev.engine;
       const next: ConversionFormState = {
         ...prev,
-        engine: settings?.engine ?? prev.engine,
+        engine,
         pitchShift: settings?.pitch_shift ?? 0,
       };
-      if (settings?.engine === 'rvc') {
-        if (settings.voice_model_id) next.rvcModel = settings.voice_model_id;
-        next.rvcF0Method = settings.f0_method ?? 'rmvpe';
-        next.rvcUseIndex = settings.use_index ?? Boolean(settings.index_rate);
-        next.rvcIndexRate = settings.index_rate ?? 0.5;
-        next.rvcProtect = settings.protect ?? 0.33;
+      if (engine === 'rvc') {
+        if (settings?.voice_model_id !== undefined && settings.voice_model_id !== null) {
+          next.rvcModel = settings.voice_model_id;
+        }
+        next.rvcF0Method = settings?.f0_method ?? 'rmvpe';
+        next.rvcUseIndex = settings?.use_index ?? Boolean(settings?.index_rate);
+        next.rvcIndexRate = settings?.index_rate ?? 0.5;
+        next.rvcProtect = settings?.protect ?? 0.33;
+      } else {
+        if (settings?.voice_model_id) next.seedModel = settings.voice_model_id;
+        if (typeof settings?.diffusion_steps === 'number') next.stepsCount = settings.diffusion_steps;
+        if (typeof settings?.length_adjust === 'number') next.lengthAdjust = settings.length_adjust;
+        if (typeof settings?.inference_cfg_rate === 'number') next.cfgRate = settings.inference_cfg_rate;
+        if (typeof settings?.auto_f0_adjust === 'boolean') next.autoF0 = settings.auto_f0_adjust;
       }
       return next;
     });
-  }, []);
+    if (settings?.engine === 'seedvc' && settings.reference_artifact_id) {
+      void onSelectReferenceId?.(settings.reference_artifact_id);
+    }
+  }, [onSelectReferenceId]);
 
   const selectedRvcModel = useMemo(
     () => rvcModels.find((m) => m.id === form.rvcModel),
@@ -127,7 +154,9 @@ export function useConversion({
       try {
         const pid = await ensureProject();
         const art = await songApi.uploadReference(pid, file);
+        if (activeProjectIdRef.current && activeProjectIdRef.current !== pid) return;
         setArtifacts((prev) => ({ ...prev, reference: art }));
+        onReferenceUploaded?.(art);
         setJobMsg(`参考音频已上传（${art.filename}）`);
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : '参考音频上传失败');
@@ -135,7 +164,7 @@ export function useConversion({
         setBusyAction(null);
       }
     },
-    [ensureProject, setArtifacts, setBusyAction, setErrorMsg, setJobMsg],
+    [ensureProject, onReferenceUploaded, setArtifacts, setBusyAction, setErrorMsg, setJobMsg],
   );
 
   const reuseVaultRef = useCallback(
@@ -157,74 +186,106 @@ export function useConversion({
     [setBusyAction, setErrorMsg, setJobMsg, uploadRef],
   );
 
-  const runFullConversion = useCallback(async () => {
-    const useRvc = form.engine === 'rvc';
-    if (!projectId || !artifacts.vocals || (!useRvc && !artifacts.reference) || (useRvc && !form.rvcModel)) {
-      return;
-    }
-
-    stopPlayback();
-    stopSnip();
-    setErrorMsg('');
-    setBusyAction('conversion');
-    setJobProgress(5);
-    const label = useRvc ? 'RVC 整首人声变换' : 'Seed-VC 整首人声变换';
-    setJobMsg(useRvc ? '正在执行 RVC 整首人声变换…' : '正在执行 Seed-VC 整首人声变换…');
-
-    try {
-      const job = await songApi.startConversion(projectId, conversionParams);
-      await pollJob(job.id, {
-        label,
-        onUpdate: (j) => {
-          setJobProgress(j.progress ?? 0);
-          setJobMsg(j.message || label);
-        },
-      });
-
-      removeBuffers(['converted', 'mix']);
-      const arts = await songApi.listArtifacts(projectId);
-      const latest: Partial<Record<Artifact['kind'], Artifact>> = {};
-      for (const a of arts) latest[a.kind] = a;
-      setBackingOverride(null);
-      setMatchedGain(1);
-      setArtifacts(latest);
-      if (latest.converted_vocal) {
-        await decodeArtifactToTrack(latest.converted_vocal.id, 'converted');
+  const runFullConversion = useCallback(
+    async (overrideSettings?: ConversionSettings) => {
+      const payload = overrideSettings
+        ? toConversionRequestPayload(overrideSettings, artifacts.vocals?.id ?? '')
+        : conversionParams;
+      const useRvc = payload.engine === 'rvc';
+      const targetPid = activeProjectIdRef.current;
+      if (
+        !targetPid ||
+        !artifacts.vocals ||
+        (!useRvc && !payload.reference_artifact_id) ||
+        (useRvc && !payload.voice_model_id)
+      ) {
+        return;
       }
-      setCompletedMax(4);
-      applyAbPreset('converted');
-      setStep(4);
-      setJobProgress(100);
-      setJobMsg('整首变声人声已生成');
-    } catch (err) {
-      if (err instanceof PollingAbortedError) return;
-      setErrorMsg(err instanceof Error ? err.message : '整首变声失败');
-    } finally {
-      setBusyAction(null);
-    }
-  }, [
-    applyAbPreset,
-    artifacts.reference,
-    artifacts.vocals,
-    conversionParams,
-    decodeArtifactToTrack,
-    form.engine,
-    form.rvcModel,
-    pollJob,
-    projectId,
-    removeBuffers,
-    setArtifacts,
-    setBackingOverride,
-    setBusyAction,
-    setCompletedMax,
-    setErrorMsg,
-    setJobMsg,
-    setJobProgress,
-    setMatchedGain,
-    setStep,
-    stopPlayback,
-    stopSnip,
-  ]);
+
+      if (overrideSettings) {
+        restoreFromConversion(overrideSettings);
+      }
+
+      stopPlayback();
+      stopSnip();
+      setErrorMsg('');
+      setBusyAction('conversion');
+      setJobProgress(5);
+      const label = useRvc ? 'RVC 整首人声变换' : 'Seed-VC 整首人声变换';
+      setJobMsg(useRvc ? '正在执行 RVC 整首人声变换…' : '正在执行 Seed-VC 整首人声变换…');
+
+      try {
+        const job = await songApi.startConversion(targetPid, payload);
+        if (activeProjectIdRef.current !== targetPid) return;
+        await pollJob(job.id, {
+          label,
+          onUpdate: (j) => {
+            if (activeProjectIdRef.current !== targetPid) return;
+            setJobProgress(j.progress ?? 0);
+            setJobMsg(j.message || label);
+          },
+        });
+        if (activeProjectIdRef.current !== targetPid) return;
+
+        removeBuffers(['converted', 'mix']);
+        const arts = await songApi.listArtifacts(targetPid);
+        if (activeProjectIdRef.current !== targetPid) return;
+        const latest: Partial<Record<Artifact['kind'], Artifact>> = {};
+        for (const a of arts) latest[a.kind] = a;
+        setBackingOverride(null);
+        setMatchedGain(1);
+        setArtifacts((prev) => ({
+          ...latest,
+          ...(payload.engine === 'seedvc' &&
+          payload.reference_artifact_id &&
+          prev.reference?.id === payload.reference_artifact_id
+            ? { reference: prev.reference }
+            : {}),
+        }));
+        if (latest.converted_vocal) {
+          await decodeArtifactToTrack(latest.converted_vocal.id, 'converted');
+        }
+        if (activeProjectIdRef.current !== targetPid) return;
+        setCompletedMax(4);
+        applyAbPreset('converted');
+        setStep(4);
+        setJobProgress(100);
+        setJobMsg('整首变声人声已生成');
+        await onConversionCompleted?.();
+      } catch (err) {
+        if (err instanceof PollingAbortedError) return;
+        if (activeProjectIdRef.current === targetPid) {
+          setErrorMsg(err instanceof Error ? err.message : '整首变声失败');
+        }
+      } finally {
+        if (activeProjectIdRef.current === targetPid) {
+          setBusyAction(null);
+        }
+      }
+    },
+    [
+      applyAbPreset,
+      artifacts.vocals,
+      conversionParams,
+      decodeArtifactToTrack,
+      onConversionCompleted,
+      pollJob,
+      projectId,
+      removeBuffers,
+      restoreFromConversion,
+      setArtifacts,
+      setBackingOverride,
+      setBusyAction,
+      setCompletedMax,
+      setErrorMsg,
+      setJobMsg,
+      setJobProgress,
+      setMatchedGain,
+      setStep,
+      stopPlayback,
+      stopSnip,
+    ],
+  );
 
   return {
     form,

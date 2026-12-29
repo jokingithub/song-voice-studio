@@ -28,7 +28,10 @@ class ArtifactResponse(BaseModel):
     id: str
     project_id: str
     source_artifact_id: str | None = None
-    kind: Literal["source", "reference", "vocals", "instrumental", "converted_vocal", "mix", "preview", "tts", "model"]
+    kind: Literal[
+        "source", "reference", "vocals", "instrumental", "converted_vocal", "mix", "preview", "tts", "model",
+        "processed", "stem", "slice", "video", "subtitle", "recording",
+    ]
     filename: str
     media_type: str
     storage_key: str

@@ -50,8 +50,13 @@ SongVoiceStudio/
 app/                       App、AppShell、routes、navigation
 features/
 ├── song/                  歌曲项目与工作台
+├── batch/                 多文件任务队列与失败重试
+├── analysis/              声音分析、修复、分轨、切片和转写校对
+├── timeline/              片段编排、合唱、音高与混音
+├── training/              RVC 数据准备、训练和检查点
+├── video/                 多角色台本编辑与视频导出
 ├── realtime/              麦克风、设备、实时会话
-├── dubbing/               文本与多角色配音
+├── dubbing/               单条文本配音与参考原文回填
 ├── voices/                音色库
 ├── models/                模型管理
 ├── history/               任务历史
@@ -144,14 +149,14 @@ Python 文件与函数使用 `snake_case`，类使用 `PascalCase`。路由从�
 
 ## 新功能示例 · 声音分析
 
-用户选中一条人声音轨后，可查看基频曲线、常用音域和响度。下表演示这个计划功能的接入步骤，前端路径相对 `frontend/src/`，后端路径相对 `backend/`。
+用户选中一条人声音轨后，可查看基频曲线、常用音域和响度。前端路径相对 `frontend/src/`，后端路径相对 `backend/`。
 
 | 步骤 | 涉及文件 | 验收要点 |
 | --- | --- | --- |
-| 1. 确定接口 | `contracts/`、`app/schemas/analysis.py`、`features/analysis/types.ts` | 约定输入音频 ID、选段、指标单位、无声区间表示和任务类型 |
-| 2. 实现算法 | `app/audio/analysis.py`，需要模型时增加引擎适配器 | 用已知频率的测试信号核对基频，静音段显示无有效基频 |
-| 3. 接入任务 | `app/services/analysis_service.py`、`app/api/analysis.py`、路由注册 | 校验项目归属，按 CPU 或 GPU 需求调度，支持查询、取消和重试 |
-| 4. 展示结果 | `features/analysis/` 下的 `pages/AnalysisPage.tsx`、`hooks/useAnalysis.ts`、`components/PitchChart.tsx` 与 `api.ts` | 注册路由与导航，切换音轨后只显示所选输入的结果 |
+| 1. 确定接口 | [创作工具契约](studio-tools-api.md)、`app/schemas/studio.py`、`types/api.ts` | 约定输入音频 ID、选段、单位、无声区间表示和任务类型 |
+| 2. 实现算法 | `app/audio/analysis.py` 与 `app/audio/studio.py` | 用已知频率的测试信号核对基频，静音段显示无有效基频 |
+| 3. 接入任务 | `app/services/studio_service.py`、`app/api/studio.py`、路由注册 | 校验项目归属，按 CPU 或 GPU 需求调度，支持查询、取消和重试 |
+| 4. 展示结果 | `features/analysis/pages/AudioLabPage.tsx`、`features/analysis/components/AnalysisCharts.tsx` 与 `api/client.ts` | 注册路由与导航，切换音轨后只显示所选输入的结果 |
 
 ## 变更验收
 

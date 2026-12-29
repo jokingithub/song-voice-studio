@@ -358,9 +358,9 @@ class AudioSeparatorEngine:
     @staticmethod
     def _clean_vocal(path: Path, *, dereverb: bool, denoise: bool) -> None:
         """Attenuate late reflections and stationary noise in overlapping windows."""
-        import numpy as np
         import soundfile as sf
-        from scipy import signal
+
+        from ...audio.studio import suppress_noise
 
         temporary = path.with_suffix(".filtered.wav")
         try:
@@ -373,23 +373,7 @@ class AudioSeparatorEngine:
                     offset = max(0, start - rate)
                     source.seek(offset)
                     block = source.read(start - offset + 11 * rate, dtype="float32", always_2d=True)
-                    window = min(2048, len(block))
-                    if window >= 8:
-                        hop = window // 4
-                        for channel in block.T:
-                            _, _, spectrum = signal.stft(channel, nperseg=window, noverlap=window - hop)
-                            power = np.abs(spectrum) ** 2
-                            residual = np.zeros_like(power)
-                            if denoise:
-                                residual += np.quantile(power, 0.12, axis=1, keepdims=True)
-                            if dereverb:
-                                delay = max(1, round(0.05 * rate / hop))
-                                decay = np.exp(-hop / (rate * 0.12))
-                                tail = signal.lfilter([1 - decay], [1, -decay], power, axis=1)
-                                residual[:, delay:] += 0.18 * tail[:, :-delay]
-                            gain = np.sqrt(np.clip(1 - residual / (power + 1e-12), 0.16, 1.0))
-                            _, filtered = signal.istft(spectrum * gain, nperseg=window, noverlap=window - hop)
-                            channel[:] = filtered[:len(channel)]
+                    suppress_noise(block, rate, denoise=denoise, dereverb=dereverb)
                     destination.write(block[start - offset:start - offset + 10 * rate])
             temporary.replace(path)
         finally:

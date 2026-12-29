@@ -21,6 +21,7 @@ export interface ComparisonPanelProps {
   onBackingOverrideChange: (shift: number | null) => void;
   onBackToConversion: () => void;
   onNextStep: () => void;
+  localEditSlot?: React.ReactNode;
 }
 
 export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({
@@ -38,6 +39,7 @@ export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({
   onBackingOverrideChange,
   onBackToConversion,
   onNextStep,
+  localEditSlot,
 }) => {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14, flex: 1 }}>
@@ -102,6 +104,8 @@ export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({
           <div className="kv-v mono">{durationSec ? formatTimeSec(durationSec) : '--'}</div>
         </div>
       </div>
+
+      {localEditSlot}
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 'auto' }}>
         <div style={{ display: 'flex', gap: 8 }}>

@@ -10,6 +10,10 @@ from ..core.database import Database
 from ..dependencies import Resources
 
 
+MISSING_RESOURCE = {404: {"description": "Project, artifact or model not found"}}
+STALE_INPUT = {409: {"description": "Project state or input revision changed"}}
+
+
 def ensure_project(database: Database, project_id: str) -> dict:
     project = database.get_project(project_id)
     if not project:

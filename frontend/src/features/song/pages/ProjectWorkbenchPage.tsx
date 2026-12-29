@@ -1,26 +1,33 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { ModelImportModal } from '@/components/ui/ModelImportModal';
 import { useJobPoller } from '@/hooks/useJobPoller';
 import { useReferenceVault } from '@/hooks/useReferenceVault';
-import { ModelImportModal } from '@/components/ui/ModelImportModal';
 import { useSettingsStore } from '@/stores/settingsStore';
 import type { ConversionRequestPayload } from '@/types/api';
+import { consumeAnalysisSuggestionsHandoff } from '@/utils/studioHandoff';
 import { ComparisonPanel } from '../components/ComparisonPanel';
 import { ConversionPanel } from '../components/ConversionPanel';
 import { ImportPanel } from '../components/ImportPanel';
+import { LocalEditPanel } from '../components/LocalEditPanel';
 import { MasterMeter } from '../components/MasterMeter';
 import { MixingPanel } from '../components/MixingPanel';
 import { PlaybackBar } from '../components/PlaybackBar';
+import { PresetVersionPanel } from '../components/PresetVersionPanel';
 import { ProjectHeader } from '../components/ProjectHeader';
 import { SeparationPanel } from '../components/SeparationPanel';
 import { TrackTimeline } from '../components/TrackTimeline';
+import { VoiceComparisonPanel } from '../components/VoiceComparisonPanel';
 import { WorkflowSteps } from '../components/WorkflowSteps';
 import { useConversion } from '../hooks/useConversion';
+import { useLocalEdit } from '../hooks/useLocalEdit';
 import { useMixing } from '../hooks/useMixing';
 import { useMultitrackBindings, useMultitrackPlayer } from '../hooks/useMultitrackPlayer';
+import { usePresetsAndVersions } from '../hooks/usePresetsAndVersions';
 import { usePreview } from '../hooks/usePreview';
 import { useSeparation } from '../hooks/useSeparation';
 import { useSongProject } from '../hooks/useSongProject';
+import { useVoiceComparison } from '../hooks/useVoiceComparison';
 import type { ActiveLane, TrackKey } from '../types';
 import { pitchLabel, resolveBackingPitch } from '../utils/pitch';
 
@@ -31,6 +38,7 @@ export const ProjectWorkbenchPage: React.FC = () => {
   const { activeJobId, pollJob, abortPolling, cancelActiveJob } = useJobPoller();
   const { items: vaultRefs } = useReferenceVault({ limitProjects: 25 });
   const [showRvcImport, setShowRvcImport] = useState(false);
+  const [presetPanelOpen, setPresetPanelOpen] = useState(false);
 
   const player = useMultitrackPlayer();
 
@@ -42,8 +50,15 @@ export const ProjectWorkbenchPage: React.FC = () => {
   const defaultModelsRef = useRef<(defaults: { sepModel?: string; seedModel?: string; rvcModelIds?: string[] }) => void>(
     () => {},
   );
+  const resetExtrasRef = useRef<() => void>(() => {});
+  const localEditResetRef = useRef<() => void>(() => {});
+  const stopSeamAudioRef = useRef<() => void>(() => {});
+  const refreshVersionsRef = useRef<(pid?: string, applyActive?: boolean) => void | Promise<unknown>>(() => {});
 
-  const stopSnipProxy = useCallback(() => stopSnipRef.current(), []);
+  const stopSnipProxy = useCallback(() => {
+    stopSnipRef.current();
+    stopSeamAudioRef.current();
+  }, []);
   const resetSnippetProxy = useCallback(() => resetSnippetRef.current(), []);
   const setSnipStartSecProxy = useCallback((sec: number) => setSnipStartSecRef.current(sec), []);
   const restoreConversionProxy = useCallback(
@@ -54,6 +69,36 @@ export const ProjectWorkbenchPage: React.FC = () => {
     (defaults: { sepModel?: string; seedModel?: string; rvcModelIds?: string[] }) => defaultModelsRef.current(defaults),
     [],
   );
+  const resetExtrasProxy = useCallback(() => resetExtrasRef.current(), []);
+  const refreshVersionsProxy = useCallback(
+    async (pid?: string, applyActive = false) => {
+      await refreshVersionsRef.current(pid, applyActive);
+    },
+    [],
+  );
+  const handleProjectRestored = useCallback(
+    (pid: string) => refreshVersionsProxy(pid, true),
+    [refreshVersionsProxy],
+  );
+  const handleSourceUploaded = useCallback(
+    (pid: string) => refreshVersionsProxy(pid, false),
+    [refreshVersionsProxy],
+  );
+  const handleSeparationCompleted = useCallback(
+    () => refreshVersionsProxy(),
+    [refreshVersionsProxy],
+  );
+  const handleConversionCompleted = useCallback(async () => {
+    resetExtrasProxy();
+    await refreshVersionsProxy();
+  }, [resetExtrasProxy, refreshVersionsProxy]);
+  const handleStopMultitrackAndSeam = useCallback(() => {
+    player.stopPlayback();
+    stopSeamAudioRef.current();
+  }, [player.stopPlayback]);
+  const handleAfterRestore = useCallback(() => {
+    localEditResetRef.current();
+  }, []);
 
   const song = useSongProject({
     routeProjectId,
@@ -69,7 +114,23 @@ export const ProjectWorkbenchPage: React.FC = () => {
     decodeArtifactToTrack: player.decodeArtifactToTrack,
     onRestoreConversion: restoreConversionProxy,
     onDefaultModelsLoaded: defaultModelsProxy,
+    onResetWorkflowExtras: resetExtrasProxy,
+    onProjectRestored: handleProjectRestored,
+    onSourceUploaded: handleSourceUploaded,
   });
+
+  const activeProjectId = routeProjectId ?? song.project?.id;
+
+  const referenceNames = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const ref of song.projectReferences) {
+      map[ref.id] = ref.filename;
+    }
+    if (song.artifacts.reference) {
+      map[song.artifacts.reference.id] = song.artifacts.reference.filename;
+    }
+    return map;
+  }, [song.artifacts.reference, song.projectReferences]);
 
   const uvrModels = useMemo(() => song.models.filter((m) => m.engine === 'uvr5'), [song.models]);
   const seedModels = useMemo(
@@ -82,7 +143,7 @@ export const ProjectWorkbenchPage: React.FC = () => {
   );
 
   const separation = useSeparation({
-    projectId: song.project?.id,
+    projectId: activeProjectId,
     hasSource: Boolean(song.artifacts.source),
     stopPlayback: player.stopPlayback,
     resetRenderedTracks: song.resetRenderedTracks,
@@ -96,10 +157,11 @@ export const ProjectWorkbenchPage: React.FC = () => {
     setJobProgress: song.setJobProgress,
     setJobMsg: song.setJobMsg,
     setErrorMsg: song.setErrorMsg,
+    onSeparationCompleted: handleSeparationCompleted,
   });
 
   const conversion = useConversion({
-    projectId: song.project?.id,
+    projectId: activeProjectId,
     artifacts: song.artifacts,
     rvcModels,
     ensureProject: song.ensureProject,
@@ -118,6 +180,9 @@ export const ProjectWorkbenchPage: React.FC = () => {
     setJobProgress: song.setJobProgress,
     setJobMsg: song.setJobMsg,
     setErrorMsg: song.setErrorMsg,
+    onReferenceUploaded: song.registerProjectReference,
+    onSelectReferenceId: song.selectProjectReferenceById,
+    onConversionCompleted: handleConversionCompleted,
   });
 
   const rendered = song.artifacts.converted_vocal?.conversion;
@@ -128,7 +193,7 @@ export const ProjectWorkbenchPage: React.FC = () => {
   const maxMs = song.artifacts.vocals?.duration_ms || Math.round(song.durationSec * 1000);
 
   const preview = usePreview({
-    projectId: song.project?.id,
+    projectId: activeProjectId,
     conversionParams: conversion.conversionParams,
     hasVocals: Boolean(song.artifacts.vocals),
     hasReference: Boolean(song.artifacts.reference),
@@ -137,7 +202,7 @@ export const ProjectWorkbenchPage: React.FC = () => {
     backingId: song.artifacts.instrumental?.id,
     step: song.step,
     masterVol: player.masterVol,
-    stopMultitrack: player.stopPlayback,
+    stopMultitrack: handleStopMultitrackAndSeam,
     pollJob,
     setBusyAction: song.setBusyAction,
     setJobProgress: song.setJobProgress,
@@ -145,23 +210,8 @@ export const ProjectWorkbenchPage: React.FC = () => {
     setErrorMsg: song.setErrorMsg,
   });
 
-  // Wire stable callback refs
-  stopSnipRef.current = preview.stopSnip;
-  resetSnippetRef.current = preview.resetSnippet;
-  setSnipStartSecRef.current = preview.setSnipStartSec;
-  restoreConversionRef.current = conversion.restoreFromConversion;
-  defaultModelsRef.current = ({ sepModel, seedModel, rvcModelIds }) => {
-    if (sepModel) separation.updateForm({ modelId: sepModel });
-    conversion.applyDefaultModels({ seedModel, rvcModelIds });
-  };
-
-  // Sync backing instrumental buffer whenever instrumental artifact or monitorPitch changes
-  useEffect(() => {
-    return song.syncBackingTrack(monitorPitch);
-  }, [song.syncBackingTrack, monitorPitch, song.artifacts.converted_vocal?.id]);
-
   const mixing = useMixing({
-    projectId: song.project?.id,
+    projectId: activeProjectId,
     artifacts: song.artifacts,
     backingPitch,
     stopPlayback: player.stopPlayback,
@@ -177,6 +227,115 @@ export const ProjectWorkbenchPage: React.FC = () => {
     setErrorMsg: song.setErrorMsg,
   });
   const { matchOriginal } = mixing;
+
+  const comparison = useVoiceComparison({
+    projectId: activeProjectId,
+    vocalArtifactId: song.artifacts.vocals?.id,
+    instrumentalArtifactId: song.artifacts.instrumental?.id,
+    segmentStartMs: preview.previewParams.segment_start_ms,
+    segmentEndMs: preview.previewParams.segment_end_ms,
+    conversionParams: conversion.conversionParams,
+    models: song.models,
+    referenceNames,
+    stopPlayback: player.stopPlayback,
+    stopSnip: stopSnipProxy,
+    pollJob,
+    setBusyAction: song.setBusyAction,
+    setJobProgress: song.setJobProgress,
+    setJobMsg: song.setJobMsg,
+    setErrorMsg: song.setErrorMsg,
+    onSelectConversion: conversion.restoreFromConversion,
+  });
+
+  const presetsAndVersions = usePresetsAndVersions({
+    projectId: activeProjectId,
+    artifacts: song.artifacts,
+    projectReferences: song.projectReferences,
+    rvcModels,
+    modelsLoaded: song.modelsLoaded,
+    conversionParams: conversion.conversionParams,
+    mixForm: mixing.form,
+    backingPitch,
+    stopPlayback: player.stopPlayback,
+    stopSnip: stopSnipProxy,
+    removeBuffers: player.removeBuffers,
+    decodeArtifactToTrack: player.decodeArtifactToTrack,
+    setArtifacts: song.setArtifacts,
+    setTracks: song.setTracks,
+    setBackingOverride: song.setBackingOverride,
+    setMatchedGain: player.setMatchedGain,
+    restoreConversion: conversion.restoreFromConversion,
+    restoreMix: mixing.restoreFromMixSettings,
+    onSelectReferenceId: song.selectProjectReferenceById,
+    onAfterRestore: handleAfterRestore,
+    setJobMsg: song.setJobMsg,
+    setErrorMsg: song.setErrorMsg,
+  });
+
+  const handleVersionApplied = useCallback(async () => {
+    song.setCompletedMax((cur) => Math.max(cur, 4));
+    song.applyAbPreset('converted');
+    await refreshVersionsProxy(activeProjectId, false);
+  }, [activeProjectId, refreshVersionsProxy, song.applyAbPreset, song.setCompletedMax]);
+
+  const localEdit = useLocalEdit({
+    projectId: activeProjectId,
+    artifacts: song.artifacts,
+    durationSec: song.durationSec,
+    conversionParams: conversion.conversionParams,
+    mixForm: mixing.form,
+    backingPitch,
+    masterVol: player.masterVol,
+    stopPlayback: player.stopPlayback,
+    stopSnip: preview.stopSnip,
+    removeBuffers: player.removeBuffers,
+    decodeArtifactToTrack: player.decodeArtifactToTrack,
+    pollJob,
+    setArtifacts: song.setArtifacts,
+    setMatchedGain: player.setMatchedGain,
+    onVersionApplied: handleVersionApplied,
+    setBusyAction: song.setBusyAction,
+    setJobProgress: song.setJobProgress,
+    setJobMsg: song.setJobMsg,
+    setErrorMsg: song.setErrorMsg,
+  });
+
+  // Wire stable callback refs
+  stopSnipRef.current = preview.stopSnip;
+  resetSnippetRef.current = preview.resetSnippet;
+  setSnipStartSecRef.current = preview.setSnipStartSec;
+  restoreConversionRef.current = conversion.restoreFromConversion;
+  defaultModelsRef.current = ({ sepModel, seedModel, rvcModelIds }) => {
+    if (sepModel) separation.updateForm({ modelId: sepModel });
+    conversion.applyDefaultModels({ seedModel, rvcModelIds });
+  };
+  stopSeamAudioRef.current = localEdit.stopSeamAudio;
+  localEditResetRef.current = localEdit.resetLocalEdit;
+  resetExtrasRef.current = () => {
+    comparison.resetComparison();
+    localEdit.resetLocalEdit();
+  };
+  refreshVersionsRef.current = (pid?: string, applyActive = false) =>
+    presetsAndVersions.loadVersions(pid, applyActive);
+
+  // Apply parameter suggestions handed off from Audio Lab analysis if present
+  useEffect(() => {
+    if (!activeProjectId) return;
+    const handoff = consumeAnalysisSuggestionsHandoff(activeProjectId);
+    if (!handoff) return;
+    conversion.updateForm({
+      pitchShift: handoff.suggestions.pitch_shift,
+      rvcIndexRate: handoff.suggestions.index_rate,
+      rvcProtect: handoff.suggestions.protect,
+    });
+    song.setStep(3);
+    song.setJobMsg('已载入声音分析推荐参数（移调 / Index Rate / Protect）');
+  }, [activeProjectId, conversion.updateForm, song.setJobMsg, song.setStep]);
+
+  // Sync backing instrumental buffer whenever instrumental artifact or monitorPitch changes
+  useEffect(() => {
+    return song.syncBackingTrack(monitorPitch);
+  }, [song.syncBackingTrack, monitorPitch, song.artifacts.converted_vocal?.id]);
 
   const activeLanes = useMemo<ActiveLane[]>(() => {
     const list: ActiveLane[] = [];
@@ -248,12 +407,17 @@ export const ProjectWorkbenchPage: React.FC = () => {
     ],
   );
 
+  const handleDurationDetected = useCallback(
+    (d: number) => song.setDurationSec((cur) => (cur > 0 ? cur : d)),
+    [song.setDurationSec],
+  );
+
   useMultitrackBindings(player, {
     durationSec: song.durationSec,
     backingLoading: song.backingLoading,
     liveMixingSettings,
-    onBeforePlay: preview.stopSnip,
-    onDurationDetected: (d) => song.setDurationSec((cur) => (cur > 0 ? cur : d)),
+    onBeforePlay: stopSnipProxy,
+    onDurationDetected: handleDurationDetected,
     onError: song.setErrorMsg,
   });
 
@@ -274,7 +438,13 @@ export const ProjectWorkbenchPage: React.FC = () => {
       ? {
           startRatio: preview.previewParams.segment_start_ms / (1000 * song.durationSec),
           endRatio: preview.previewParams.segment_end_ms / (1000 * song.durationSec),
-          ready: Boolean(preview.currentSnippet),
+          ready: Boolean(preview.currentSnippet || comparison.results.length > 0),
+        }
+      : song.step === 4 && song.durationSec > 0 && localEdit.segLenMs > 0
+      ? {
+          startRatio: localEdit.startMs / (1000 * song.durationSec),
+          endRatio: localEdit.endMs / (1000 * song.durationSec),
+          ready: Boolean(localEdit.preview),
         }
       : null;
 
@@ -297,10 +467,14 @@ export const ProjectWorkbenchPage: React.FC = () => {
         project={song.project}
         projectName={song.projectName}
         sourceArtifact={song.artifacts.source}
+        activeVersionName={presetsAndVersions.activeVersion?.name ?? null}
+        versionCount={presetsAndVersions.versions.length}
+        presetPanelOpen={presetPanelOpen}
+        onTogglePresetPanel={() => setPresetPanelOpen((v) => !v)}
         onProjectNameChange={song.setProjectName}
         onBackToList={() => {
           player.stopPlayback();
-          preview.stopSnip();
+          stopSnipProxy();
           navigate('/projects');
         }}
         onNewProject={() => navigate('/projects/new')}
@@ -315,6 +489,30 @@ export const ProjectWorkbenchPage: React.FC = () => {
         jobProgress={song.jobProgress}
         onSelectStep={song.openStep}
         onCancelJob={() => void cancelActiveJob().catch((err) => song.setErrorMsg(err.message))}
+      />
+
+      <PresetVersionPanel
+        open={presetPanelOpen}
+        hasProject={Boolean(activeProjectId)}
+        presets={presetsAndVersions.presets}
+        versions={presetsAndVersions.versions}
+        activeVersionId={presetsAndVersions.activeVersionId}
+        models={song.models}
+        rvcModels={rvcModels}
+        referenceNames={referenceNames}
+        savingPreset={presetsAndVersions.savingPreset}
+        savingVersion={presetsAndVersions.savingVersion}
+        restoringId={presetsAndVersions.restoringId}
+        deletingPresetId={presetsAndVersions.deletingPresetId}
+        missingWarning={presetsAndVersions.missingWarning}
+        onClose={() => setPresetPanelOpen(false)}
+        onSavePreset={presetsAndVersions.saveGlobalPreset}
+        onLoadPreset={presetsAndVersions.loadGlobalPreset}
+        onDeletePreset={(id) => void presetsAndVersions.removeGlobalPreset(id)}
+        onSaveVersion={(name) => presetsAndVersions.saveProjectVersion(name)}
+        onRestoreVersion={(id) => void presetsAndVersions.restoreProjectVersion(id)}
+        onReassignRvcModel={(modelId) => conversion.updateForm({ engine: 'rvc', rvcModel: modelId })}
+        onDismissWarning={presetsAndVersions.clearMissingWarning}
       />
 
       <TrackTimeline
@@ -388,6 +586,7 @@ export const ProjectWorkbenchPage: React.FC = () => {
               rvcBaseAssetsOk={rvcBaseAssetsOk}
               rvcModelDir={rvcModelDir}
               referenceArtifact={song.artifacts.reference}
+              projectReferences={song.projectReferences}
               hasVocals={Boolean(song.artifacts.vocals)}
               hasConvertedVocal={Boolean(song.artifacts.converted_vocal)}
               vaultRefs={vaultRefs}
@@ -398,6 +597,7 @@ export const ProjectWorkbenchPage: React.FC = () => {
               onUpdateForm={conversion.updateForm}
               onUploadRef={(file) => void conversion.uploadRef(file)}
               onClearRef={() => song.setArtifacts((prev) => ({ ...prev, reference: undefined }))}
+              onSelectProjectRef={(art) => song.setArtifacts((prev) => ({ ...prev, reference: art }))}
               onReuseVaultRef={(item) => void conversion.reuseVaultRef(item)}
               onOpenModelsPage={() => navigate('/models?category=rvc')}
               onOpenRvcImport={() => setShowRvcImport(true)}
@@ -406,6 +606,32 @@ export const ProjectWorkbenchPage: React.FC = () => {
               onGeneratePreview={() => void preview.runSnippetPreview()}
               onRunFullConversion={() => void conversion.runFullConversion()}
               onNextStep={() => song.openStep(4)}
+              comparisonSlot={
+                <VoiceComparisonPanel
+                  startMs={preview.previewParams.segment_start_ms}
+                  endMs={preview.previewParams.segment_end_ms}
+                  hasVocals={Boolean(song.artifacts.vocals)}
+                  busy={Boolean(song.busyAction)}
+                  models={song.models}
+                  referenceNames={referenceNames}
+                  drafts={comparison.drafts}
+                  results={comparison.results}
+                  resultsOutdated={comparison.resultsOutdated}
+                  selectedIndex={comparison.selectedIndex}
+                  snipPlaying={preview.snipPlaying}
+                  onAddCurrent={(name) => comparison.addCurrentVariant(name)}
+                  onRenameDraft={comparison.renameVariant}
+                  onRemoveDraft={comparison.removeVariant}
+                  onClearDrafts={comparison.clearDrafts}
+                  onRunComparison={() => void comparison.runComparison()}
+                  onPlayArtifact={(id) => void preview.playSnippet(id)}
+                  onSelectResult={comparison.selectResult}
+                  onConvertWithResult={(settings) => void conversion.runFullConversion(settings)}
+                  onSaveResultAsVersion={(name, settings) => {
+                    void presetsAndVersions.saveProjectVersion(name, settings);
+                  }}
+                />
+              }
             />
           )}
 
@@ -425,6 +651,42 @@ export const ProjectWorkbenchPage: React.FC = () => {
               onBackingOverrideChange={handleBackingOverrideChange}
               onBackToConversion={() => song.setStep(3)}
               onNextStep={() => song.openStep(5)}
+              localEditSlot={
+                <LocalEditPanel
+                  canEdit={localEdit.canEdit}
+                  busy={Boolean(song.busyAction)}
+                  durationSec={song.durationSec}
+                  currentPlaySec={player.playProgress * song.durationSec}
+                  engine={conversion.form.engine}
+                  currentPitch={conversion.form.pitchShift}
+                  rvcModels={rvcModels}
+                  startSec={localEdit.startSec}
+                  endSec={localEdit.endSec}
+                  segLenMs={localEdit.segLenMs}
+                  crossfadeMs={localEdit.crossfadeMs}
+                  maxCrossfadeMs={localEdit.maxCrossfadeMs}
+                  editName={localEdit.editName}
+                  overridePitch={localEdit.overridePitch}
+                  overrideRvcModelId={localEdit.overrideRvcModelId}
+                  preview={localEdit.preview}
+                  previewStale={localEdit.previewStale}
+                  applying={localEdit.applying}
+                  playingMode={localEdit.playingMode}
+                  activeVersion={presetsAndVersions.activeVersion}
+                  undoing={Boolean(presetsAndVersions.restoringId)}
+                  onStartSecChange={localEdit.setStartSec}
+                  onEndSecChange={localEdit.setEndSec}
+                  onCrossfadeMsChange={localEdit.setCrossfadeMs}
+                  onEditNameChange={localEdit.setEditName}
+                  onOverridePitchChange={localEdit.setOverridePitch}
+                  onOverrideRvcModelChange={localEdit.setOverrideRvcModelId}
+                  onRunPreview={() => void localEdit.runPreviewEdit()}
+                  onPlaySeam={(mode) => void localEdit.playSeam(mode)}
+                  onDiscardPreview={localEdit.discardPreview}
+                  onApplyPreview={() => void localEdit.applyPreview()}
+                  onUndoToParent={(parentId) => void presetsAndVersions.restoreProjectVersion(parentId)}
+                />
+              }
             />
           )}
 

@@ -5,11 +5,12 @@ import os
 import sqlite3
 import uuid
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
+from .batches import initialize_batches, recover_batches
 from .processes import is_process_alive
 
 
@@ -34,6 +35,9 @@ class Database:
             connection.close()
 
     def initialize(self) -> None:
+        from .script import initialize_script
+        from .timeline import initialize_timeline
+
         with self.connection() as connection:
             connection.execute("PRAGMA journal_mode = WAL")
             connection.executescript(
@@ -83,6 +87,35 @@ class Database:
                 CREATE INDEX IF NOT EXISTS idx_projects_time ON projects(created_at);
                 CREATE INDEX IF NOT EXISTS idx_jobs_project_id ON jobs(project_id);
                 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status, created_at);
+
+                CREATE TABLE IF NOT EXISTS song_presets (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    conversion_json TEXT NOT NULL,
+                    mix_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS song_versions (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                    source_artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+                    stem_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+                    vocal_artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+                    parent_version_id TEXT REFERENCES song_versions(id) ON DELETE SET NULL,
+                    edit_job_id TEXT UNIQUE REFERENCES jobs(id) ON DELETE SET NULL,
+                    name TEXT NOT NULL,
+                    conversion_json TEXT NOT NULL,
+                    mix_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_song_versions_stem ON song_versions(project_id, stem_id);
+
+                CREATE TABLE IF NOT EXISTS active_song_versions (
+                    project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+                    version_id TEXT NOT NULL REFERENCES song_versions(id) ON DELETE CASCADE,
+                    track_changed_at TEXT
+                );
                 """
             )
             connection.execute("BEGIN IMMEDIATE")
@@ -109,6 +142,9 @@ class Database:
                 connection.execute("ALTER TABLE jobs ADD COLUMN source_artifact_id TEXT")
             if "owner_pid" not in job_columns:
                 connection.execute("ALTER TABLE jobs ADD COLUMN owner_pid INTEGER")
+            initialize_batches(connection)
+            initialize_script(connection)
+            initialize_timeline(connection)
 
     def recover_interrupted_jobs(self) -> None:
         with self.connection() as connection:
@@ -126,6 +162,7 @@ class Database:
                        WHERE status IN ('queued', 'running') AND owner_pid IS ?""",
                     (utc_now(), pid),
                 )
+            recover_batches(connection)
 
     def create_project(self, name: str, mode: str) -> dict[str, Any]:
         project = {
@@ -224,6 +261,8 @@ class Database:
         connection: sqlite3.Connection, project_id: str, values: dict[str, Any], source_id: str | None
     ) -> dict[str, Any]:
         artifact_id = uuid.uuid4().hex
+        if values["kind"] in {"source", "vocals", "converted_vocal"}:
+            connection.execute("DELETE FROM active_song_versions WHERE project_id=?", (project_id,))
         if values["kind"] == "source":
             source_id = artifact_id
         elif values["kind"] in {"reference", "tts", "model"}:
@@ -279,6 +318,11 @@ class Database:
         with self.connection() as connection:
             connection.execute("BEGIN")
             source_id = self._source_id(connection, project_id)
+            selection = None if include_history else connection.execute(
+                """SELECT v.vocal_artifact_id, a.track_changed_at FROM active_song_versions a
+                   JOIN song_versions v ON v.id=a.version_id WHERE a.project_id=?""",
+                (project_id,),
+            ).fetchone()
             # Use the settings of the rendered voice, including pre-existing RVC jobs.
             conversions = {}
             for job in connection.execute(
@@ -290,6 +334,12 @@ class Database:
                 metrics = json.loads(job[0] or "{}")
                 if artifact_id := metrics.pop("converted_vocal_artifact_id", None):
                     conversions[artifact_id] = metrics
+            for edit in connection.execute(
+                """SELECT vocal_artifact_id, conversion_json FROM song_versions
+                   WHERE project_id=? AND edit_job_id IS NOT NULL AND (? OR source_artifact_id=?)""",
+                (project_id, include_history, source_id),
+            ):
+                conversions[edit["vocal_artifact_id"]] = json.loads(edit["conversion_json"])
             rows = connection.execute(
                 """SELECT * FROM artifacts WHERE project_id = ? AND
                    (? OR kind IN ('reference','tts','model') OR source_artifact_id IS ?)
@@ -302,6 +352,11 @@ class Database:
         for row in reversed(rows):
             if not include_history and row["kind"] in hidden:
                 continue
+            if selection:
+                if row["kind"] == "converted_vocal" and row["id"] != selection["vocal_artifact_id"]:
+                    continue
+                if row["kind"] == "mix" and row["created_at"] < (selection["track_changed_at"] or ""):
+                    continue
             item = dict(row)
             if item["id"] in conversions:
                 item["conversion"] = conversions[item["id"]]
@@ -318,7 +373,8 @@ class Database:
             raise LookupError("项目已删除")
 
     def create_job(
-        self, project_id: str, job_type: str, engine: str | None, *, expected_source_id: str | None = None
+        self, project_id: str, job_type: str, engine: str | None, *, expected_source_id: str | None = None,
+        connection: sqlite3.Connection | None = None,
     ) -> dict[str, Any]:
         job = {
             "id": uuid.uuid4().hex,
@@ -336,8 +392,10 @@ class Database:
             "started_at": None,
             "finished_at": None,
         }
-        with self.connection() as connection:
-            connection.execute("BEGIN IMMEDIATE")
+        transaction = self.connection() if connection is None else nullcontext(connection)
+        with transaction as connection:
+            if not connection.in_transaction:
+                connection.execute("BEGIN IMMEDIATE")
             self._require_project(connection, project_id)
             source_id = self._source_id(connection, project_id)
             if expected_source_id is not None and source_id != expected_source_id:
@@ -374,8 +432,18 @@ class Database:
     def get_job(self, job_id: str) -> dict[str, Any] | None:
         with self.connection() as connection:
             row = connection.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
-        if not row:
-            return None
+        return self._job(row) if row else None
+
+    def list_jobs(self, project_id: str, job_type: str | None, limit: int) -> list[dict[str, Any]]:
+        with self.connection() as connection:
+            rows = connection.execute(
+                """SELECT * FROM jobs WHERE project_id=? AND (? IS NULL OR job_type=?)
+                   ORDER BY rowid DESC LIMIT ?""", (project_id, job_type, job_type, limit),
+            ).fetchall()
+        return [self._job(row) for row in rows]
+
+    @staticmethod
+    def _job(row: sqlite3.Row) -> dict[str, Any]:
         job = dict(row)
         job["type"] = job.pop("job_type")
         job["metrics"] = json.loads(job.pop("metrics_json") or "null")
@@ -389,16 +457,24 @@ class Database:
             return True
         if job["job_type"] not in {"voice_conversion", "mixing"}:
             return False
-        # CPU mixes can finish after the GPU has replaced their input tracks.
+        # An edit preview or a CPU mix may finish after the active vocal changed.
+        needs_active_track = job["job_type"] == "mixing" or job["engine"] == "edit-preview"
+        if needs_active_track and connection.execute(
+            "SELECT 1 FROM active_song_versions WHERE project_id=? AND track_changed_at>?",
+            (job["project_id"], job["created_at"]),
+        ).fetchone():
+            return True
         return connection.execute(
             """SELECT 1 FROM artifacts WHERE project_id=? AND created_at>?
-               AND (kind='vocals' OR (kind='converted_vocal' AND ?='mixing')) LIMIT 1""",
-            (job["project_id"], job["created_at"], job["job_type"]),
+               AND (kind='vocals' OR (kind='converted_vocal' AND ?)) LIMIT 1""",
+            (job["project_id"], job["created_at"], needs_active_track),
         ).fetchone() is not None
 
     def complete_job(
         self, job_id: str, outputs: dict[str, dict[str, Any]], message: str,
         *, project_status: str | None = None, metrics: dict[str, Any] | None = None,
+        metrics_builder: Callable[[dict[str, str]], dict[str, Any]] | None = None,
+        validate: Callable[[sqlite3.Connection], None] | None = None,
     ) -> None:
         # Keep file hashing and inference outside this short write transaction.
         with self.connection() as connection:
@@ -407,16 +483,22 @@ class Database:
             if not job or job["status"] != "running":
                 return
             project_id = job["project_id"]
-            if self._inputs_changed(connection, job):
+            try:
+                if self._inputs_changed(connection, job):
+                    raise ValueError("输入音轨已更新，请重新执行任务")
+                if validate:
+                    validate(connection)
+            except ValueError as exc:
                 connection.execute(
-                    """UPDATE jobs SET status='cancelled', message='输入音轨已更新，请重新执行任务',
-                       finished_at=? WHERE id=?""", (utc_now(), job_id)
+                    "UPDATE jobs SET status='cancelled', message=?, finished_at=? WHERE id=?",
+                    (str(exc), utc_now(), job_id),
                 )
                 return
-            result = dict(metrics or {})
+            artifact_ids = {}
             for key, values in outputs.items():
                 artifact = self._insert_artifact(connection, project_id, values, job["source_artifact_id"])
-                result[key] = artifact["id"]
+                artifact_ids[key] = artifact["id"]
+            result = metrics_builder(artifact_ids) if metrics_builder else {**(metrics or {}), **artifact_ids}
             if project_status:
                 connection.execute("UPDATE projects SET status=? WHERE id=?", (project_status, project_id))
             connection.execute(

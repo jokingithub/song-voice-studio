@@ -31,7 +31,7 @@ def wav() -> bytes:
     return buffer.getvalue()
 
 
-class BackendTests(unittest.TestCase):
+class BackendTestCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         root = Path(cls.enterClassContext(tempfile.TemporaryDirectory())).resolve()
@@ -48,6 +48,9 @@ class BackendTests(unittest.TestCase):
         cls.enterClassContext(patch.dict(os.environ, settings))
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
         cls.addClassCleanup(sys.path.pop, 0)
+        # Each test class has its own runtime and must re-read its environment.
+        if "app" not in sys.modules:
+            cls.addClassCleanup(cls.unload_app)
         from app import main
 
         cls.resources = main.app.state.resources
@@ -57,6 +60,12 @@ class BackendTests(unittest.TestCase):
         if any(not path.resolve().is_relative_to(root) for path in locations):
             raise RuntimeError("The app was already configured outside the temporary test directory")
         cls.client = cls.enterClassContext(TestClient(main.app))
+
+    @staticmethod
+    def unload_app():
+        for key in list(sys.modules):
+            if key == "app" or key.startswith("app."):
+                sys.modules.pop(key, None)
 
     def setUp(self):
         self.project = self.client.post(f"{API}/projects", json={"name": self._testMethodName}).json()["id"]
@@ -72,6 +81,8 @@ class BackendTests(unittest.TestCase):
         path.write_bytes(wav())
         return self.storage.describe_file(path, project_id=self.project, kind=kind)
 
+
+class BackendTests(BackendTestCase):
     def test_desktop_fallback_runs_after_api_routes(self):
         self.assertEqual(self.client.get("/projects/new").text, "studio")
         self.assertEqual(self.client.get(f"{API}/health").json()["status"], "ok")

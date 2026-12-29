@@ -64,8 +64,8 @@ class JobScheduler:
         engine: Any, job: dict, request_data: dict, **options: Any,
     ) -> None:
         job_id, project_id = job["id"], job["project_id"]
-        mixing = job["type"] == "mixing"
-        lane = self.cpu if mixing else self.gpu
+        cpu_only = job["type"] in {"mixing", "analysis", "slicing", "restoration"}
+        lane = self.cpu if cpu_only else self.gpu
         # Cancel just the pending acquisition, without cancelling the HTTP request.
         self._waiting[job_id] = asyncio.create_task(lane.acquire())
         try:
@@ -85,7 +85,7 @@ class JobScheduler:
             current = await asyncio.to_thread(database.get_job, job_id)
             if not current or current["status"] != "queued":
                 return
-            if not mixing:
+            if not cpu_only:
                 await close_idle_rvc_worker()
                 if engine is not self.separator:
                     await self.release_separator()

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { PollingAbortedError, type PollJobOptions } from '@/hooks/useJobPoller';
-import type { Artifact, Job, MixPresetItem } from '@/types/api';
+import type { Artifact, Job, MixPresetItem, MixSettings } from '@/types/api';
 import { songApi } from '../api';
 import { DEFAULT_MIX_PRESETS } from '../constants';
 import type { AbMode, MixingFormState, SongArtifactsMap, TrackKey, TrackStateMap } from '../types';
@@ -75,6 +75,31 @@ export function useMixing({
 
   const updateForm = useCallback((patch: Partial<MixingFormState>) => {
     setForm((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const restoreFromMixSettings = useCallback((mix?: MixSettings | null) => {
+    if (!mix || Object.keys(mix).length === 0) return;
+    setForm((prev) => ({
+      ...prev,
+      presetId: mix.preset ?? prev.presetId,
+      vocalDb: typeof mix.vocal_gain_db === 'number' ? mix.vocal_gain_db : prev.vocalDb,
+      instDb: typeof mix.instrumental_gain_db === 'number' ? mix.instrumental_gain_db : prev.instDb,
+      balanceMode:
+        mix.auto_balance === false
+          ? 'manual'
+          : mix.auto_balance === true
+          ? 'original'
+          : prev.balanceMode,
+      musicDucking: typeof mix.music_ducking === 'boolean' ? mix.music_ducking : prev.musicDucking,
+      duckingDb: typeof mix.ducking_db === 'number' ? mix.ducking_db : prev.duckingDb,
+      clarity: typeof mix.clarity === 'number' ? mix.clarity : prev.clarity,
+      naturalness: typeof mix.naturalness === 'number' ? mix.naturalness : prev.naturalness,
+      fadeInMs: typeof mix.fade_in_ms === 'number' ? mix.fade_in_ms : prev.fadeInMs,
+      fadeOutMs: typeof mix.fade_out_ms === 'number' ? mix.fade_out_ms : prev.fadeOutMs,
+      autoLoudness: typeof mix.auto_loudness === 'boolean' ? mix.auto_loudness : prev.autoLoudness,
+      outFormat: mix.format ?? prev.outFormat,
+      outSampleRate: mix.sample_rate ?? prev.outSampleRate,
+    }));
   }, []);
 
   const applyMixPreset = useCallback(
@@ -181,6 +206,7 @@ export function useMixing({
     form,
     matchOriginal,
     updateForm,
+    restoreFromMixSettings,
     applyMixPreset,
     runExportMix,
   };

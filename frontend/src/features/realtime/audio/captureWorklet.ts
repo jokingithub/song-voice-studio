@@ -39,6 +39,7 @@ export interface InputBlockProcessorOptions {
   blockTimeMs: number;
   getGateEnabled: () => boolean;
   getGateThresholdDb: () => number;
+  getRecording?: () => boolean;
   onMeter: (inputDb: number, vu: [number, number]) => void;
   onGateChange: (open: boolean) => void;
   onBlockReady: (block: Float32Array) => void;
@@ -50,6 +51,7 @@ export function createInputBlockProcessor({
   blockTimeMs,
   getGateEnabled,
   getGateThresholdDb,
+  getRecording,
   onMeter,
   onGateChange,
   onBlockReady,
@@ -93,6 +95,8 @@ export function createInputBlockProcessor({
       for (let i = 0; i < block.length; i++) bSq += block[i] * block[i];
       const bDb = rmsToDb(Math.sqrt(bSq / Math.max(1, block.length)));
 
+      const isRecording = Boolean(getRecording?.());
+
       if (!getGateEnabled() || bDb >= getGateThresholdDb()) {
         holdBlocks = Math.max(1, Math.round(260 / blockTimeMs));
         onGateChange(true);
@@ -100,12 +104,16 @@ export function createInputBlockProcessor({
       } else if (holdBlocks > 0) {
         holdBlocks -= 1;
         onGateChange(true);
-        if (holdBlocks === 0) {
+        if (holdBlocks === 0 && !isRecording) {
           const fadeN = Math.min(block.length, Math.round(sampleRate * 0.04));
           for (let i = 0; i < fadeN; i++) {
             block[block.length - fadeN + i] *= 1 - i / fadeN;
           }
         }
+        onBlockReady(block);
+      } else if (isRecording) {
+        // Keep streaming continuous raw frames while recording so pauses and raw track length are preserved
+        onGateChange(false);
         onBlockReady(block);
       } else {
         onGateChange(false);

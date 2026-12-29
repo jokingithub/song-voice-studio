@@ -8,6 +8,8 @@ import time
 from contextvars import ContextVar
 from pathlib import Path
 
+from ..core.processes import terminate_process_tree
+
 
 cancel_event: ContextVar[threading.Event | None] = ContextVar("cancel_event", default=None)
 
@@ -22,13 +24,14 @@ def run_inference(command: list[str], *, cwd: Path, env: dict[str, str]) -> subp
     with tempfile.TemporaryFile() as log, subprocess.Popen(
         command, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        start_new_session=os.name != "nt",
     ) as process:
         while process.poll() is None:
             if cancel and cancel.is_set():
-                process.kill()
+                terminate_process_tree(process)
                 raise InterruptedError("任务已取消")
             if timeout > 0 and time.monotonic() >= deadline:
-                process.kill()
+                terminate_process_tree(process)
                 raise TimeoutError(f"推理超过 {timeout} 秒，已停止任务")
             try:
                 process.wait(timeout=0.25)

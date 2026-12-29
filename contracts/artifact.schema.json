@@ -18,12 +18,12 @@
     },
     "kind": {
       "type": "string",
-      "enum": ["source", "reference", "vocals", "instrumental", "converted_vocal", "mix", "preview", "tts", "model"]
+      "enum": ["source", "reference", "vocals", "instrumental", "converted_vocal", "mix", "preview", "tts", "model", "processed", "stem", "slice", "video", "subtitle", "recording"]
     },
     "filename": { "type": "string", "minLength": 1 },
     "media_type": { "type": "string", "minLength": 1 },
     "storage_key": { "type": "string", "minLength": 1 },
-    "download_url": { "type": ["string", "null"], "format": "uri" },
+    "download_url": { "type": ["string", "null"], "format": "uri-reference" },
     "duration_ms": { "type": ["integer", "null"], "minimum": 0 },
     "sample_rate": { "type": ["integer", "null"], "minimum": 1 },
     "channels": { "type": ["integer", "null"], "minimum": 1 },

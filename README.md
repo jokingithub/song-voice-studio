@@ -71,6 +71,7 @@ CosyVoice3 使用独立环境时，再安装 TTS 依赖：
 
 ```powershell
 python -m pip install -r backend/requirements-tts.txt
+python -m pip install -r backend/requirements-script.txt
 ```
 
 #### 启动本地 API
@@ -84,6 +85,8 @@ API 文档位于 `http://127.0.0.1:8000/docs`。
 ### 模型与运行时文件
 
 模型权重需要在本机单独准备，默认目录为 `models/downloads/`。用户音频、缓存、SQLite 数据库和导出结果保存在 `runtime/`。这些内容不会进入 Git 提交，模型管理页会显示当前模型的安装状态和下载进度。
+
+转写和翻译使用本地 Whisper Small 与 Qwen2.5。多人识别还需要 CosyVoice3 的 CAMPPlus。视频导入与封装需要 FFmpeg 和 FFprobe。分轨、超分辨率和 RVC 训练在首次使用时下载对应权重。各环境变量、离线文件位置和检查点容量见[创作工具运行环境](docs/studio-tools-api.md#运行环境与模型)。
 
 ### 典型工作流
 
@@ -117,6 +120,8 @@ runtime/                 用户项目与运行时数据，已加入 .gitignore
 - [部署设计](docs/deployment.md)
 - [歌曲转换流程](docs/song-conversion-workflow.md)
 - [后端 API](docs/backend-api.md)
+- [歌曲试听、版本与批处理契约](docs/song-workflows-api.md)
+- [分析、修复、多轨、训练、配音和实时扩展契约](docs/studio-tools-api.md)
 - [前端功能](docs/frontend-features.md)
 - [模型引擎集成](docs/model-integration.md)
 - [OpenAPI 契约](contracts/openapi.yaml)

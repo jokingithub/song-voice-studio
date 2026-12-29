@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ..core.paths import PROJECT_ROOT
+from ..core.processes import terminate_process_tree
 from ..core.settings import DESKTOP_PACKAGED, USER_DATA_ROOT
 
 
@@ -127,31 +128,6 @@ def _patch_setup_py_pure_python(setup_py: Path) -> None:
     )
     lines.insert(insert_idx, shim)
     setup_py.write_text("".join(lines), encoding="utf-8")
-
-
-def _terminate_process_tree(proc: subprocess.Popen[Any]) -> None:
-    try:
-        if proc.poll() is not None:
-            return
-        if os.name == "nt":
-            subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=3,
-                check=False,
-            )
-        else:
-            proc.terminate()
-        try:
-            proc.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-    except Exception:
-        try:
-            proc.kill()
-        except Exception:
-            pass
 
 
 def _now() -> str:
@@ -278,7 +254,7 @@ class RvcRuntimeInstaller:
                 )
                 self._logs.append("已收到取消请求，正在终止安装进程...")
         if was_installing and proc is not None:
-            _terminate_process_tree(proc)
+            terminate_process_tree(proc)
         return self.get_status()
 
     def _is_cancelled(self) -> bool:
@@ -323,10 +299,11 @@ class RvcRuntimeInstaller:
             encoding="utf-8",
             errors="replace",
             creationflags=creationflags,
+            start_new_session=os.name != "nt",
         )
         with self._lock:
             if self._cancelled:
-                _terminate_process_tree(proc)
+                terminate_process_tree(proc)
                 raise InterruptedError("安装已取消")
             self._proc = proc
 
@@ -335,7 +312,7 @@ class RvcRuntimeInstaller:
             if proc.stdout is not None:
                 for raw in proc.stdout:
                     if self._is_cancelled():
-                        _terminate_process_tree(proc)
+                        terminate_process_tree(proc)
                         raise InterruptedError("安装已取消")
                     line = raw.strip()
                     if not line:

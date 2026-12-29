@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRight, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { ArrowRight, Layers, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { ConfirmModal } from '@/components/ui/ConfirmModal';
 import type { Project } from '@/types/api';
 import { songApi } from '../api';
@@ -82,6 +82,14 @@ export const SongProjectsPage: React.FC = () => {
             disabled={loading}
           >
             <RefreshCw size={13} /> 刷新
+          </button>
+          <button
+            type="button"
+            className="btn"
+            style={{ height: 28 }}
+            onClick={() => navigate('/batch')}
+          >
+            <Layers size={13} /> 批量处理中心
           </button>
           <button
             type="button"

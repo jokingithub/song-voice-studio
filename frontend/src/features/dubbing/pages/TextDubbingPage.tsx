@@ -1,5 +1,10 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Play } from 'lucide-react';
+import {
+  clearDubbingPromptHandoff,
+  peekDubbingPromptHandoff,
+  type DubbingPromptHandoff,
+} from '@/utils/studioHandoff';
 import { DubbingInspector } from '../components/DubbingInspector';
 import { ReferenceCropModal } from '../components/ReferenceCropModal';
 import { QUICK_INSTRUCTIONS } from '../constants';
@@ -7,6 +12,16 @@ import { useDubbing } from '../hooks/useDubbing';
 
 export const TextDubbingPage: React.FC = () => {
   const dub = useDubbing();
+  const [pendingPrompt, setPendingPrompt] = useState<DubbingPromptHandoff | null>(() =>
+    peekDubbingPromptHandoff(),
+  );
+
+  useEffect(() => {
+    const handoff = peekDubbingPromptHandoff();
+    if (!handoff) return;
+    setPendingPrompt(handoff);
+    dub.setMode('zero_shot');
+  }, [dub.setMode]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden', background: 'var(--bg-void)' }}>
@@ -53,6 +68,58 @@ export const TextDubbingPage: React.FC = () => {
       <div style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 320px' }}>
         {/* Left Editorial Script Canvas */}
         <section style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+          {pendingPrompt && (
+            <div
+              style={{
+                padding: '9px 20px',
+                borderBottom: '1px solid rgba(217,155,67,0.4)',
+                background: 'rgba(217,155,67,0.08)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                flexWrap: 'wrap',
+                fontSize: 12,
+              }}
+            >
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <span style={{ fontWeight: 600, color: 'var(--accent-amber)' }}>
+                  来自语音转写的参考原文预览{pendingPrompt.filename ? `（${pendingPrompt.filename}）` : ''}：
+                </span>
+                <span style={{ color: 'var(--text-primary)', marginLeft: 6 }}>{pendingPrompt.text}</span>
+                {dub.promptText.trim() && (
+                  <span style={{ color: 'var(--text-muted)', marginLeft: 8 }}>（当前已有手工编辑，确认后再替换）</span>
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ height: 24, fontSize: 11.5 }}
+                  onClick={() => {
+                    dub.setMode('zero_shot');
+                    dub.setPromptText(pendingPrompt.text);
+                    clearDubbingPromptHandoff();
+                    setPendingPrompt(null);
+                  }}
+                >
+                  {dub.promptText.trim() ? '确认替换参考原文' : '填入参考原文'}
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ height: 24, fontSize: 11.5 }}
+                  onClick={() => {
+                    clearDubbingPromptHandoff();
+                    setPendingPrompt(null);
+                  }}
+                >
+                  忽略
+                </button>
+              </div>
+            </div>
+          )}
+
           {dub.errorMsg && (
             <div
               style={{

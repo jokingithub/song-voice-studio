@@ -19,6 +19,9 @@ export interface UseSongProjectOptions {
   decodeArtifactToTrack: (artifactId: string, key: TrackKey, pitch?: number, signal?: AbortSignal) => Promise<void>;
   onRestoreConversion: (settings?: Partial<ConversionRequestPayload>) => void;
   onDefaultModelsLoaded: (defaults: { sepModel?: string; seedModel?: string; rvcModelIds?: string[] }) => void;
+  onResetWorkflowExtras?: () => void;
+  onProjectRestored?: (projectId: string) => void | Promise<void>;
+  onSourceUploaded?: (projectId: string) => void | Promise<void>;
 }
 
 export function useSongProject({
@@ -35,15 +38,23 @@ export function useSongProject({
   decodeArtifactToTrack,
   onRestoreConversion,
   onDefaultModelsLoaded,
+  onResetWorkflowExtras,
+  onProjectRestored,
+  onSourceUploaded,
 }: UseSongProjectOptions) {
   const navigate = useNavigate();
   const restoreRef = useRef<AbortController | null>(null);
+  const activeProjectIdRef = useRef<string | undefined>(routeProjectId);
 
   const [project, setProject] = useState<Project | null>(null);
+  activeProjectIdRef.current = routeProjectId ?? project?.id;
   const [projectName, setProjectName] = useState('未命名歌曲项目');
   const [step, setStep] = useState<StepId>(1);
   const [completedMax, setCompletedMax] = useState(0);
   const [artifacts, setArtifacts] = useState<SongArtifactsMap>({});
+  const [projectReferences, setProjectReferences] = useState<Artifact[]>([]);
+  const projectReferencesRef = useRef<Artifact[]>([]);
+  projectReferencesRef.current = projectReferences;
   const [durationSec, setDurationSec] = useState(0);
   const [tracks, setTracks] = useState<TrackStateMap>(INITIAL_TRACK_STATES);
   const [abMode, setAbMode] = useState<AbMode>('converted');
@@ -51,12 +62,54 @@ export function useSongProject({
   const [backingLoading, setBackingLoading] = useState(false);
 
   const [models, setModels] = useState<ModelItem[]>([]);
+  const [modelsLoaded, setModelsLoaded] = useState(false);
   const [catalogModels, setCatalogModels] = useState<ModelItem[]>([]);
 
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [jobProgress, setJobProgress] = useState(0);
   const [jobMsg, setJobMsg] = useState('等待导入原唱音频');
   const [errorMsg, setErrorMsg] = useState('');
+
+  const registerProjectReference = useCallback((art: Artifact) => {
+    setProjectReferences((prev) => {
+      const exists = prev.some((item) => item.id === art.id);
+      const next = exists ? prev.map((item) => (item.id === art.id ? art : item)) : [art, ...prev];
+      projectReferencesRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const selectProjectReferenceById = useCallback(
+    async (referenceArtifactId?: string | null, explicitProjectId?: string) => {
+      if (!referenceArtifactId) return;
+      const existing = projectReferencesRef.current.find((item) => item.id === referenceArtifactId);
+      if (existing) {
+        setArtifacts((prev) => ({ ...prev, reference: existing }));
+        return;
+      }
+      const targetPid = explicitProjectId ?? activeProjectIdRef.current;
+      if (!targetPid) return;
+      try {
+        const allArts = await songApi.listArtifacts(targetPid, true);
+        if (activeProjectIdRef.current !== targetPid) return;
+        const refs = allArts.filter((a) => a.kind === 'reference');
+        if (refs.length > 0) {
+          setProjectReferences((prev) => {
+            const byId = new Map(prev.map((r) => [r.id, r]));
+            for (const r of refs) byId.set(r.id, r);
+            return Array.from(byId.values());
+          });
+        }
+        const matched = refs.find((a) => a.id === referenceArtifactId);
+        if (matched && activeProjectIdRef.current === targetPid) {
+          setArtifacts((prev) => ({ ...prev, reference: matched }));
+        }
+      } catch {
+        // Ignore reference lookup failures; user can still pick a reference manually.
+      }
+    },
+    [],
+  );
 
   const refreshModels = useCallback(async () => {
     const [m, cat] = await Promise.all([songApi.listModels(), songApi.listModelCatalog()]);
@@ -72,7 +125,9 @@ export function useSongProject({
       if (active && cat) setCatalogModels(cat);
     });
     void songApi.listModels().then((m) => {
-      if (!active || !m) return;
+      if (!active) return;
+      setModelsLoaded(true);
+      if (!m) return;
       setModels(m);
       const uvr = m.filter((x) => x.engine === 'uvr5');
       const sv = m.filter((x) => x.engine === 'seedvc' && x.id !== 'seedvc-realtime');
@@ -95,12 +150,13 @@ export function useSongProject({
   const resetRenderedTracks = useCallback((keep?: TrackKey[]) => {
     restoreRef.current?.abort();
     resetSnippet();
+    onResetWorkflowExtras?.();
     clearBuffers(keep);
     setBackingOverride(null);
     setMatchedGain(1);
     setTracks(INITIAL_TRACK_STATES);
     setPlayProgress(0);
-  }, [clearBuffers, resetSnippet, setMatchedGain, setPlayProgress]);
+  }, [clearBuffers, onResetWorkflowExtras, resetSnippet, setMatchedGain, setPlayProgress]);
 
   // Restore opened project or reset for new project
   useEffect(() => {
@@ -110,6 +166,7 @@ export function useSongProject({
     setDurationSec(0);
     setSnipStartSec(0);
     setArtifacts({});
+    setProjectReferences([]);
     setErrorMsg('');
     setBusyAction(null);
 
@@ -128,9 +185,10 @@ export function useSongProject({
     (async () => {
       setJobMsg('正在恢复项目音轨…');
       try {
-        const [found, arts] = await Promise.all([
+        const [found, arts, historyArts] = await Promise.all([
           songApi.getProject(routeProjectId),
           songApi.listArtifacts(routeProjectId),
+          songApi.listArtifacts(routeProjectId, true).catch(() => null),
         ]);
         if (controller.signal.aborted) return;
         setProject(found);
@@ -138,8 +196,14 @@ export function useSongProject({
 
         const latest: SongArtifactsMap = {};
         for (const a of arts) latest[a.kind] = a;
+        const refsSource = historyArts ?? arts;
+        const refs = refsSource.filter((a) => a.kind === 'reference').reverse();
+        projectReferencesRef.current = refs;
+        setProjectReferences(refs);
         setArtifacts(latest);
         onRestoreConversion(latest.converted_vocal?.conversion);
+        await onProjectRestored?.(routeProjectId);
+        if (controller.signal.aborted) return;
 
         const srcDur = latest.source?.duration_ms ? latest.source.duration_ms / 1000 : 0;
         if (srcDur > 0) {
@@ -207,6 +271,7 @@ export function useSongProject({
   }, [
     abortPolling,
     decodeArtifactToTrack,
+    onProjectRestored,
     onRestoreConversion,
     resetRenderedTracks,
     routeProjectId,
@@ -267,7 +332,9 @@ export function useSongProject({
         const baseName = file.name.replace(/\.[^.]+$/, '');
         if (!project && projectName === '未命名歌曲项目') setProjectName(baseName);
         const pid = await ensureProject(baseName);
+        activeProjectIdRef.current = pid;
         const art = await songApi.uploadSource(pid, file);
+        if (activeProjectIdRef.current !== pid) return;
         resetRenderedTracks();
         setSnipStartSec(0);
         setDurationSec(0);
@@ -279,9 +346,11 @@ export function useSongProject({
           setSnipStartSec(Math.min(Math.floor(d * 0.2), Math.max(0, Math.floor(d - 15))));
         }
         await decodeArtifactToTrack(art.id, 'source');
+        if (activeProjectIdRef.current !== pid) return;
         setCompletedMax(1);
         setJobProgress(100);
         setJobMsg(`原唱已上传（${art.filename}）`);
+        await onSourceUploaded?.(pid);
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : '原唱上传失败');
       } finally {
@@ -292,6 +361,7 @@ export function useSongProject({
       busyAction,
       decodeArtifactToTrack,
       ensureProject,
+      onSourceUploaded,
       project,
       projectName,
       resetRenderedTracks,
@@ -329,6 +399,9 @@ export function useSongProject({
     setCompletedMax,
     artifacts,
     setArtifacts,
+    projectReferences,
+    registerProjectReference,
+    selectProjectReferenceById,
     durationSec,
     setDurationSec,
     tracks,
@@ -340,6 +413,7 @@ export function useSongProject({
     backingLoading,
     syncBackingTrack,
     models,
+    modelsLoaded,
     catalogModels,
     refreshModels,
     busyAction,

@@ -5,11 +5,8 @@ from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
 
-class MixRequest(BaseModel):
-    vocal_artifact_id: str = Field(min_length=1)
-    instrumental_artifact_id: str = Field(min_length=1)
+class MixSettings(BaseModel):
     instrumental_pitch_shift: int = Field(default=0, ge=-24, le=24)
-    original_vocal_artifact_id: str | None = Field(default=None, min_length=1)
     vocal_gain_db: float = Field(default=0.0, ge=-24.0, le=24.0)
     instrumental_gain_db: float = Field(default=0.0, ge=-24.0, le=24.0)
     fade_in_ms: int = Field(default=0, ge=0, le=120000)
@@ -23,6 +20,12 @@ class MixRequest(BaseModel):
     ducking_db: float | None = Field(default=None, ge=0.0, le=12.0)
     clarity: float | None = Field(default=None, ge=0.0, le=1.0)
     naturalness: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
+class MixRequest(MixSettings):
+    vocal_artifact_id: str = Field(min_length=1)
+    instrumental_artifact_id: str = Field(min_length=1)
+    original_vocal_artifact_id: str | None = Field(default=None, min_length=1)
 
 
 class MixPreviewRequest(MixRequest):

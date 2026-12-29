@@ -10,7 +10,10 @@ export async function disposeRealtimeAudioRuntime(runtime: RealtimeAudioRuntime 
   } catch {
     // Ignore disconnect errors during teardown.
   }
-  runtime.stream.getTracks().forEach((track) => track.stop());
+  runtime.stream.getTracks().forEach((track) => {
+    track.onended = null;
+    track.stop();
+  });
   if (runtime.context.state !== 'closed') {
     await runtime.context.close().catch(() => {});
   }
@@ -26,7 +29,11 @@ export async function applyOutputSinkId(context: AudioContext, outputDeviceId: s
   }
 }
 
-export function createOutputAudioScheduler(context: AudioContext, outputGain: GainNode) {
+export function createOutputAudioScheduler(
+  context: AudioContext,
+  outputGain: GainNode,
+  getBufferMs: () => number = () => 40,
+) {
   let nextOutputTime = 0;
 
   return {
@@ -38,8 +45,10 @@ export function createOutputAudioScheduler(context: AudioContext, outputGain: Ga
       bufferSource.buffer = buffer;
       bufferSource.connect(outputGain);
       const now = context.currentTime;
-      if (nextOutputTime < now || nextOutputTime > now + 0.6) {
-        nextOutputTime = now + 0.02;
+      const targetBufferSec = Math.max(0.015, Math.min(0.4, getBufferMs() / 1000));
+      const maxDriftSec = Math.max(0.6, targetBufferSec + 0.5);
+      if (nextOutputTime < now || nextOutputTime > now + maxDriftSec) {
+        nextOutputTime = now + targetBufferSec;
       }
       bufferSource.start(nextOutputTime);
       nextOutputTime += buffer.duration;

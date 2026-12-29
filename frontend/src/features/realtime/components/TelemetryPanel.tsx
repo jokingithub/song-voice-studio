@@ -9,6 +9,11 @@ export interface TelemetryPanelProps {
   enabled: boolean;
   latencyMs: number | null;
   inferMs: number;
+  effectsMs: number;
+  vstMs: number;
+  droppedBlocks: number;
+  bypassed: boolean;
+  recording: boolean;
   overloaded: boolean;
   vu: [number, number];
   statusText: string;
@@ -22,6 +27,11 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({
   enabled,
   latencyMs,
   inferMs,
+  effectsMs,
+  vstMs,
+  droppedBlocks,
+  bypassed,
+  recording,
   overloaded,
   vu,
   statusText,
@@ -29,9 +39,19 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({
 }) => {
   return (
     <div className="studio-panel" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <span style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 600 }}>
           <Mic size={16} color="#f5a623" /> 实时遥测仪表
+          {enabled && bypassed && (
+            <span className="chip" style={{ fontSize: 10.5, borderColor: 'rgba(245,166,35,0.55)', color: '#fcd34d' }}>
+              原声旁路
+            </span>
+          )}
+          {recording && (
+            <span className="chip" style={{ fontSize: 10.5, borderColor: 'rgba(251,113,133,0.6)', color: '#fda4af' }}>
+              ● 双轨录制中
+            </span>
+          )}
         </span>
         <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
           <Headphones size={14} />
@@ -70,6 +90,23 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({
             }}
           >
             {starting ? '预热中' : enabled ? `${inferMs} ms` : '-- ms'}
+          </div>
+        </div>
+      </div>
+
+      <div className="kv-grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
+        <div className="kv-box">
+          <div className="kv-k">效果器耗时</div>
+          <div className="kv-v mono">{enabled ? `${effectsMs.toFixed(1)} ms` : '--'}</div>
+        </div>
+        <div className="kv-box">
+          <div className="kv-k">VST3 耗时</div>
+          <div className="kv-v mono">{enabled ? `${vstMs.toFixed(1)} ms` : '--'}</div>
+        </div>
+        <div className="kv-box">
+          <div className="kv-k">丢块计数</div>
+          <div className="kv-v mono" style={{ color: droppedBlocks > 0 ? '#fb7185' : '#34d399' }}>
+            {droppedBlocks}
           </div>
         </div>
       </div>

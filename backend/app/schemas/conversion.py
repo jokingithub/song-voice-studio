@@ -1,13 +1,15 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 
-class ConversionRequest(BaseModel):
-    engine: Literal["seedvc", "rvc"] = "seedvc"
-    vocal_artifact_id: str = Field(min_length=1)
+WorkflowName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+
+
+class ConversionSettings(BaseModel):
+    engine: Literal["seedvc", "rvc"]
     voice_model_id: str | None = None
     index_model_id: str | None = None
     reference_artifact_id: str | None = None
@@ -23,11 +25,21 @@ class ConversionRequest(BaseModel):
     use_index: bool = True
 
     @model_validator(mode="after")
-    def apply_rvc_index_choice(self) -> "ConversionRequest":
+    def apply_rvc_index_choice(self) -> "ConversionSettings":
         if self.engine == "rvc" and not self.use_index:
             self.index_model_id = None
             self.index_rate = 0.0
         return self
+
+
+class NamedConversion(BaseModel):
+    name: WorkflowName
+    conversion: ConversionSettings
+
+
+class ConversionRequest(ConversionSettings):
+    engine: Literal["seedvc", "rvc"] = "seedvc"
+    vocal_artifact_id: str = Field(min_length=1)
 
 
 class ConversionPreviewRequest(ConversionRequest):

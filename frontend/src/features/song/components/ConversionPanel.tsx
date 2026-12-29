@@ -25,6 +25,7 @@ export interface ConversionPanelProps {
   rvcBaseAssetsOk: boolean;
   rvcModelDir: string;
   referenceArtifact?: Artifact;
+  projectReferences?: Artifact[];
   hasVocals: boolean;
   hasConvertedVocal: boolean;
   vaultRefs: ReferenceVaultItem[];
@@ -35,6 +36,7 @@ export interface ConversionPanelProps {
   onUpdateForm: (patch: Partial<ConversionFormState>) => void;
   onUploadRef: (file?: File) => void;
   onClearRef: () => void;
+  onSelectProjectRef?: (art: Artifact) => void;
   onReuseVaultRef: (item: ReferenceVaultItem) => void;
   onOpenModelsPage: () => void;
   onOpenRvcImport: () => void;
@@ -43,6 +45,7 @@ export interface ConversionPanelProps {
   onGeneratePreview: () => void;
   onRunFullConversion: () => void;
   onNextStep: () => void;
+  comparisonSlot?: React.ReactNode;
 }
 
 export const ConversionPanel: React.FC<ConversionPanelProps> = ({
@@ -57,6 +60,7 @@ export const ConversionPanel: React.FC<ConversionPanelProps> = ({
   rvcBaseAssetsOk,
   rvcModelDir,
   referenceArtifact,
+  projectReferences,
   hasVocals,
   hasConvertedVocal,
   vaultRefs,
@@ -67,6 +71,7 @@ export const ConversionPanel: React.FC<ConversionPanelProps> = ({
   onUpdateForm,
   onUploadRef,
   onClearRef,
+  onSelectProjectRef,
   onReuseVaultRef,
   onOpenModelsPage,
   onOpenRvcImport,
@@ -75,6 +80,7 @@ export const ConversionPanel: React.FC<ConversionPanelProps> = ({
   onGeneratePreview,
   onRunFullConversion,
   onNextStep,
+  comparisonSlot,
 }) => {
   const canConvert =
     hasVocals &&
@@ -131,12 +137,14 @@ export const ConversionPanel: React.FC<ConversionPanelProps> = ({
           form={form}
           seedModels={seedModels}
           referenceArtifact={referenceArtifact}
+          projectReferences={projectReferences}
           vaultRefs={vaultRefs}
           pitchEnabled={pitchEnabled}
           autoF0Active={conversionParams.auto_f0_adjust}
           onUpdateForm={onUpdateForm}
           onUploadRef={onUploadRef}
           onClearRef={onClearRef}
+          onSelectProjectRef={onSelectProjectRef}
           onReuseVaultRef={onReuseVaultRef}
         />
       )}
@@ -161,6 +169,8 @@ export const ConversionPanel: React.FC<ConversionPanelProps> = ({
         onPlaySnippet={onPlaySnippet}
         onGeneratePreview={onGeneratePreview}
       />
+
+      {comparisonSlot}
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 'auto' }}>
         {hasConvertedVocal ? (

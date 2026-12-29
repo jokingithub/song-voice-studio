@@ -20,6 +20,7 @@ export interface UseSeparationOptions {
   setJobProgress: (progress: number) => void;
   setJobMsg: (msg: string) => void;
   setErrorMsg: (msg: string) => void;
+  onSeparationCompleted?: () => void | Promise<void>;
 }
 
 export function useSeparation({
@@ -37,6 +38,7 @@ export function useSeparation({
   setJobProgress,
   setJobMsg,
   setErrorMsg,
+  onSeparationCompleted,
 }: UseSeparationOptions) {
   const [form, setForm] = useState<SeparationFormState>({
     modelId: 'bs-roformer',
@@ -88,6 +90,7 @@ export function useSeparation({
       setStep(3);
       setJobProgress(100);
       setJobMsg('人声与伴奏分离完成');
+      await onSeparationCompleted?.();
     } catch (err) {
       if (err instanceof PollingAbortedError) return;
       setErrorMsg(err instanceof Error ? err.message : '人声分离失败');
@@ -99,6 +102,7 @@ export function useSeparation({
     decodeArtifactToTrack,
     form,
     hasSource,
+    onSeparationCompleted,
     pollJob,
     projectId,
     setArtifacts,

@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowLeft, Plus } from 'lucide-react';
+import { ArrowLeft, Bookmark, Plus } from 'lucide-react';
 import type { Artifact, Project } from '@/types/api';
 import { SONG_STATUS_CN } from '../constants';
 
@@ -7,6 +7,10 @@ export interface ProjectHeaderProps {
   project: Project | null;
   projectName: string;
   sourceArtifact?: Artifact;
+  activeVersionName?: string | null;
+  versionCount?: number;
+  presetPanelOpen?: boolean;
+  onTogglePresetPanel?: () => void;
   onProjectNameChange: (name: string) => void;
   onBackToList: () => void;
   onNewProject: () => void;
@@ -16,6 +20,10 @@ export const ProjectHeader: React.FC<ProjectHeaderProps> = ({
   project,
   projectName,
   sourceArtifact,
+  activeVersionName,
+  versionCount = 0,
+  presetPanelOpen = false,
+  onTogglePresetPanel,
   onProjectNameChange,
   onBackToList,
   onNewProject,
@@ -65,14 +73,28 @@ export const ProjectHeader: React.FC<ProjectHeaderProps> = ({
         </span>
       </div>
 
-      <button
-        type="button"
-        className="btn"
-        style={{ height: 24, padding: '0 9px', fontSize: 11.5 }}
-        onClick={onNewProject}
-      >
-        <Plus size={12} /> 新建项目
-      </button>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        {onTogglePresetPanel && (
+          <button
+            type="button"
+            className={presetPanelOpen ? 'btn btn-accent' : 'btn'}
+            style={{ height: 24, padding: '0 9px', fontSize: 11.5 }}
+            onClick={onTogglePresetPanel}
+            title="管理全局预设与项目版本"
+          >
+            <Bookmark size={12} />
+            {activeVersionName ? `版本：${activeVersionName}` : `预设与版本${versionCount > 0 ? ` (${versionCount})` : ''}`}
+          </button>
+        )}
+        <button
+          type="button"
+          className="btn"
+          style={{ height: 24, padding: '0 9px', fontSize: 11.5 }}
+          onClick={onNewProject}
+        >
+          <Plus size={12} /> 新建项目
+        </button>
+      </div>
     </div>
   );
 };

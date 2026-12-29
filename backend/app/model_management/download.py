@@ -13,6 +13,7 @@ from typing import Any, Iterator
 from fastapi import HTTPException
 
 from ..core.paths import BACKEND_ROOT
+from ..core.processes import terminate_process_tree
 from ..engines.seed_vc.engine import SeedVcEngine
 
 
@@ -83,7 +84,7 @@ class ModelDownloadManager:
             snapshot = dict(job)
 
         if proc is not None:
-            _terminate_process_tree(proc)
+            terminate_process_tree(proc)
         return snapshot
 
     def cancel_by_model(self, model_id: str) -> dict[str, Any] | None:
@@ -166,10 +167,11 @@ class ModelDownloadManager:
             encoding="utf-8",
             errors="replace",
             creationflags=creationflags,
+            start_new_session=os.name != "nt",
         )
         with self._lock:
             if job_id in self._cancelled:
-                _terminate_process_tree(proc)
+                terminate_process_tree(proc)
                 return
             self._procs[job_id] = proc
 
@@ -178,7 +180,7 @@ class ModelDownloadManager:
         if proc.stdout is not None:
             for raw_line in proc.stdout:
                 if self._is_cancelled(job_id):
-                    _terminate_process_tree(proc)
+                    terminate_process_tree(proc)
                     return
                 line = raw_line.strip()
                 if line and not line.startswith(("PROGRESS:", "ERROR:", "DONE:")):
@@ -230,31 +232,6 @@ class ModelDownloadManager:
             job = self._jobs.get(job_id)
             if job:
                 job.update(changes)
-
-
-def _terminate_process_tree(proc: subprocess.Popen[Any]) -> None:
-    try:
-        if proc.poll() is not None:
-            return
-        if os.name == "nt":
-            subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=3,
-                check=False,
-            )
-        else:
-            proc.terminate()
-        try:
-            proc.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-    except Exception:
-        try:
-            proc.kill()
-        except Exception:
-            pass
 
 
 def _now() -> str:

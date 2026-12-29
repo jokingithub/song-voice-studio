@@ -2,6 +2,10 @@
 
 完整的 OpenAPI 定义位于 [contracts/openapi.yaml](../contracts/openapi.yaml)。所有接口使用 /api/v1 前缀。
 
+多音色试听、参数预设、项目版本、局部重做与批量处理的请求示例和状态约定见[歌曲工作台与批量处理接口契约](song-workflows-api.md)。
+
+分析、修复、分轨、切片、时间线、训练、转写、台本与视频共用项目和任务接口。项目任务列表、各类结果字段、实时 WebSocket 命令及模型配置见[创作工具接口契约](studio-tools-api.md)。
+
 ## API 基本约定
 
 - JSON 请求和响应使用 UTF-8。
