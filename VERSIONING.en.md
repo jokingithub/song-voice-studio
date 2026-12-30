@@ -51,7 +51,7 @@ pnpm install
 pnpm build
 
 cd ..
-python -m compileall backend/app
+python -m compileall -q backend/desktop_server.py backend/app backend/workers
 git diff --check
 git status --short
 ```

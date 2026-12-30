@@ -3,9 +3,37 @@ export type RuntimeMode = 'desktop' | 'cloud';
 export type ProjectMode = 'song_conversion' | 'realtime_conversion' | 'text_dubbing';
 export type ProjectStatus = 'draft' | 'running' | 'completed' | 'failed' | 'cancelled' | 'separated' | 'converted' | 'mixed';
 
-export type JobType = 'separation' | 'voice_conversion' | 'tts' | 'alignment' | 'mixing' | 'export';
+export type JobType =
+  | 'separation'
+  | 'voice_conversion'
+  | 'tts'
+  | 'alignment'
+  | 'mixing'
+  | 'export'
+  | 'analysis'
+  | 'restoration'
+  | 'stems'
+  | 'slicing'
+  | 'timeline'
+  | 'training'
+  | 'transcription'
+  | 'dubbing'
+  | 'video';
 export type JobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
-export type JobStage = 'validating' | 'separating' | 'converting' | 'synthesizing' | 'aligning' | 'mixing' | 'exporting';
+export type JobStage =
+  | 'validating'
+  | 'separating'
+  | 'converting'
+  | 'synthesizing'
+  | 'aligning'
+  | 'mixing'
+  | 'exporting'
+  | 'analyzing'
+  | 'restoring'
+  | 'slicing'
+  | 'rendering'
+  | 'training'
+  | 'transcribing';
 
 export type EngineKind = 'uvr5' | 'rvc' | 'seedvc' | 'cosyvoice';
 export type VoiceEngine = 'rvc' | 'seedvc';
@@ -19,7 +47,13 @@ export type ArtifactKind =
   | 'mix'
   | 'preview'
   | 'tts'
-  | 'model';
+  | 'model'
+  | 'processed'
+  | 'stem'
+  | 'slice'
+  | 'video'
+  | 'subtitle'
+  | 'recording';
 
 export interface GpuInfo {
   available: boolean;
@@ -97,8 +131,10 @@ export interface Project {
 }
 
 export interface Artifact {
+  conversion?: Partial<ConversionRequestPayload>;
   id: string;
   project_id: string;
+  source_artifact_id?: string | null;
   kind: ArtifactKind;
   filename: string;
   media_type: string;
@@ -258,6 +294,7 @@ export interface SeedVcParams {
 
 export interface ConversionRequestPayload {
   engine: 'seedvc' | 'rvc';
+  use_index?: boolean;
   vocal_artifact_id: string;
   voice_model_id?: string | null;
   index_model_id?: string | null;
@@ -274,6 +311,8 @@ export interface ConversionRequestPayload {
 }
 
 export interface ConversionPreviewRequestPayload extends ConversionRequestPayload {
+  instrumental_artifact_id?: string;
+  instrumental_pitch_shift?: number;
   segment_start_ms: number;
   segment_end_ms: number;
 }
@@ -356,6 +395,8 @@ export interface MixPresetsResponse {
 }
 
 export interface MixRequest {
+  instrumental_pitch_shift?: number;
+  original_vocal_artifact_id?: string;
   vocal_artifact_id: string;
   instrumental_artifact_id: string;
   preset?: MixPresetId;
@@ -379,6 +420,8 @@ export interface MixPreviewRequest extends MixRequest {
 }
 
 export interface MixParams {
+  instrumental_pitch_shift?: number;
+  original_vocal_artifact_id?: string;
   preset: MixPresetId;
   vocal_gain_db: number;
   instrumental_gain_db: number;
@@ -476,6 +519,13 @@ export interface RealtimeReadyEvent {
   diffusion_steps?: number;
   adaptive_diffusion?: boolean;
   context_ms?: number;
+  pitch_supported?: boolean;
+  pitch_shift?: number;
+}
+
+export interface RealtimePitchEvent {
+  type: 'pitch';
+  pitch_shift: number;
 }
 
 export interface RealtimeMetricsEvent {
@@ -492,4 +542,560 @@ export interface RealtimeMetricsEvent {
   hubert_ms?: number;
   f0_ms?: number;
   synth_ms?: number;
+  pitch_shift?: number;
+  effects_ms?: number;
+  vst_ms?: number;
+  vst_latency_samples?: number;
+  vst_error?: string | null;
+}
+
+// ---- SongWorkflows: Multi-voice comparison, Presets & Versions, Local Edit, Batch ----
+
+export interface ConversionSettings {
+  engine: 'rvc' | 'seedvc';
+  voice_model_id?: string | null;
+  reference_artifact_id?: string | null;
+  index_model_id?: string | null;
+  f0_method?: 'rmvpe' | 'crepe' | 'harvest' | 'pm' | null;
+  pitch_shift?: number;
+  index_rate?: number;
+  protect?: number;
+  use_index?: boolean;
+  diffusion_steps?: number;
+  length_adjust?: number;
+  inference_cfg_rate?: number;
+  f0_condition?: boolean;
+  auto_f0_adjust?: boolean;
+}
+
+export interface MixSettings {
+  instrumental_pitch_shift?: number;
+  vocal_gain_db?: number;
+  instrumental_gain_db?: number;
+  fade_in_ms?: number;
+  fade_out_ms?: number;
+  auto_loudness?: boolean;
+  format?: 'wav' | 'mp3';
+  sample_rate?: 22050 | 44100 | 48000;
+  preset?: MixPresetId;
+  auto_balance?: boolean | null;
+  music_ducking?: boolean | null;
+  ducking_db?: number | null;
+  clarity?: number | null;
+  naturalness?: number | null;
+}
+
+export interface NamedConversion {
+  name: string;
+  conversion: ConversionSettings;
+}
+
+export interface PresetInput extends NamedConversion {
+  mix?: MixSettings;
+}
+
+export interface Preset extends PresetInput {
+  id: string;
+  created_at: string;
+  mix: MixSettings;
+}
+
+export interface PresetList {
+  items: Preset[];
+}
+
+export interface SongVersionInput extends PresetInput {
+  vocal_artifact_id?: string | null;
+}
+
+export interface SongVersion extends Preset {
+  project_id: string;
+  source_artifact_id: string;
+  vocal_artifact_id: string;
+  parent_version_id: string | null;
+}
+
+export interface SongVersionList {
+  items: SongVersion[];
+  active_version_id: string | null;
+}
+
+export interface ComparisonRequest {
+  vocal_artifact_id: string;
+  instrumental_artifact_id?: string | null;
+  segment_start_ms: number;
+  segment_end_ms: number;
+  variants: NamedConversion[];
+}
+
+export interface ComparisonResult extends NamedConversion {
+  preview_artifact_id: string;
+  preview_mix_artifact_id: string | null;
+}
+
+export interface EditPreviewRequest {
+  base_artifact_id: string;
+  vocal_artifact_id: string;
+  segment_start_ms: number;
+  segment_end_ms: number;
+  crossfade_ms?: number;
+  conversion: ConversionSettings;
+}
+
+export interface ApplyEditRequest {
+  name?: string;
+  mix?: MixSettings;
+}
+
+export interface BatchSeparationSettings {
+  model_id?: string;
+  preset?: SeparationParams['preset'];
+  denoise?: boolean;
+  dereverb?: boolean;
+}
+
+export interface BatchItemInput {
+  project_id: string;
+  source_artifact_id: string;
+  separation?: BatchSeparationSettings;
+  conversion?: ConversionSettings;
+  mix?: MixSettings;
+}
+
+export interface BatchRequest {
+  items: BatchItemInput[];
+}
+
+export type BatchStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+export type BatchStage = 'separation' | 'conversion' | 'mixing';
+
+export interface BatchItem {
+  id: string;
+  project_id: string;
+  source_artifact_id: string;
+  filename: string;
+  status: BatchStatus;
+  stage: BatchStage;
+  progress: number;
+  job_id: string | null;
+  error_message: string | null;
+  output_artifact_id: string | null;
+  output_path: string | null;
+}
+
+export interface Batch {
+  id: string;
+  created_at: string;
+  status: BatchStatus;
+  items: BatchItem[];
+}
+
+export interface BatchList {
+  items: Batch[];
+}
+
+// ---- Studio Tools: Analysis, Restoration, Stems, Slicing ----
+
+export interface PitchPoint {
+  time_ms: number;
+  hz: number | null;
+  midi: number | null;
+  cents: number | null;
+}
+
+export interface SpectrumPoint {
+  hz: number;
+  db: number;
+}
+
+export interface SpectrogramData {
+  times_ms: number[];
+  frequencies_hz: number[];
+  db: number[][];
+}
+
+export interface AnalysisSuggestions {
+  pitch_shift: number;
+  index_rate: number;
+  protect: number;
+}
+
+export interface AnalysisRequest {
+  artifact_id: string;
+  start_ms?: number;
+  end_ms?: number | null;
+  compare_artifact_id?: string | null;
+}
+
+export interface AnalysisResult {
+  artifact_id: string;
+  start_ms: number;
+  end_ms: number;
+  pitch: PitchPoint[];
+  min_hz: number | null;
+  max_hz: number | null;
+  range_hz: [number | null, number | null] | null;
+  spectrum: SpectrumPoint[];
+  spectrogram: SpectrogramData;
+  lufs: number | null;
+  peak_db: number | null;
+  dynamic_db: number | null;
+  noise_db: number | null;
+  snr_db: number | null;
+  voiced_ratio: number;
+  brightness: number;
+  thickness: number;
+  breathiness: number;
+  similarity: number | null;
+  score: number;
+  reasons: string[];
+  suggestions: AnalysisSuggestions;
+}
+
+export interface RestorationRequest {
+  artifact_id: string;
+  start_ms?: number;
+  end_ms?: number | null;
+  denoise?: boolean;
+  dereverb?: boolean;
+  hum_hz?: 0 | 50 | 60;
+  deess?: boolean;
+  deplosive?: boolean;
+  enhance?: boolean;
+  target_lufs?: number | null;
+  super_resolution?: boolean;
+}
+
+export interface RestorationResult {
+  original_artifact_id: string;
+  processed_artifact_id: string;
+  matched_artifact_id: string;
+  input_lufs: number | null;
+  output_lufs: number | null;
+}
+
+export type StemsMode = 'band' | 'vocals' | 'all';
+
+export interface StemsRequest {
+  artifact_id: string;
+  mode: StemsMode;
+}
+
+export interface StemItem {
+  name: string;
+  artifact_id: string;
+}
+
+export interface StemsResult {
+  stems: StemItem[];
+  engine: string;
+}
+
+export interface SlicesRequest {
+  artifact_id: string;
+  threshold_db?: number;
+  min_silence_ms?: number;
+  min_clip_ms?: number;
+  padding_ms?: number;
+  max_clip_ms?: number;
+}
+
+export interface SliceItem {
+  start_ms: number;
+  end_ms: number;
+  artifact_id: string;
+}
+
+export interface SlicesResult {
+  slices: SliceItem[];
+}
+
+// ---- Studio Tools: Timeline, Chorus & Pitch Correction ----
+
+export type TuningScale = 'chromatic' | 'major' | 'minor';
+
+export interface TuningCurvePoint {
+  time_ms: number;
+  midi: number;
+}
+
+export interface ClipTuning {
+  root?: number;
+  scale?: TuningScale;
+  target_midi?: number | null;
+  strength?: number;
+  curve?: TuningCurvePoint[];
+}
+
+export interface TimelineClip {
+  id: string;
+  artifact_id: string;
+  start_ms: number;
+  end_ms: number;
+  position_ms: number;
+  gain_db?: number;
+  pitch_shift?: number;
+  fade_in_ms?: number;
+  fade_out_ms?: number;
+  conversion?: ConversionSettings | null;
+  tuning?: ClipTuning | null;
+}
+
+export interface TimelineTrack {
+  id: string;
+  name: string;
+  mute?: boolean;
+  solo?: boolean;
+  pan?: number;
+  gain_db?: number;
+  clips: TimelineClip[];
+}
+
+export interface TimelineState {
+  revision: number;
+  tracks: TimelineTrack[];
+}
+
+export interface TimelineRenderRequest {
+  revision: number;
+  preview?: boolean;
+  start_ms?: number;
+  end_ms?: number | null;
+  export_stems?: boolean;
+}
+
+export interface TimelineRenderStem {
+  track_id: string;
+  artifact_id: string;
+}
+
+export interface TimelineRenderResult {
+  revision: number;
+  mix_artifact_id: string;
+  stems: TimelineRenderStem[];
+  reused_clips: number;
+}
+
+// ---- Studio Tools: RVC Training ----
+
+export interface TrainingPrepareRequest {
+  artifact_ids: string[];
+  denoise?: boolean;
+  dereverb?: boolean;
+  min_silence_ms?: number;
+  max_clip_ms?: number;
+}
+
+export interface TrainingPreparedClip {
+  artifact_id: string;
+  duration_ms: number;
+  score: number;
+  reasons: string[];
+}
+
+export interface TrainingPrepareResult {
+  clips: TrainingPreparedClip[];
+}
+
+export interface TrainingRunRequest {
+  prepare_job_id: string;
+  clip_ids: string[];
+  epochs?: number;
+  batch_size?: number;
+  save_every?: number;
+  learning_rate?: number;
+  resume_job_id?: string | null;
+  resume_epoch?: number | null;
+}
+
+export interface TrainingLossPoint {
+  epoch: number;
+  loss: number;
+}
+
+export interface TrainingMetrics {
+  epoch: number;
+  epochs: number;
+  losses: TrainingLossPoint[];
+  vram_mb: number | null;
+  eta_seconds: number | null;
+  checkpoints: number[];
+  prepare_job_id?: string | null;
+  clip_ids?: string[];
+}
+
+export interface TrainingListenRequest {
+  training_job_id: string;
+  epoch: number;
+  artifact_id: string;
+}
+
+export interface TrainingListenResult {
+  audio_artifact_id: string;
+}
+
+export interface TrainingExportRequest {
+  training_job_id: string;
+  epoch: number;
+  name: string;
+}
+
+export interface TrainingExportResult {
+  voice_model_id: string;
+  index_model_id: string | null;
+  pth_artifact_id: string;
+  index_artifact_id: string | null;
+  training_job_id: string;
+  epoch: number;
+}
+
+// ---- Studio Tools: Transcription, Script & Video ----
+
+export interface ScriptLine {
+  id: string;
+  start_ms: number;
+  end_ms: number;
+  speaker: string;
+  text: string;
+  translation?: string;
+  versions?: string[];
+  selected_artifact_id?: string | null;
+}
+
+export interface ScriptRole {
+  name: string;
+  prompt_artifact_id: string;
+  prompt_text?: string;
+  instruction?: string;
+  speed?: number;
+}
+
+export interface ScriptState {
+  revision: number;
+  lines: ScriptLine[];
+  roles: ScriptRole[];
+  video_artifact_id?: string | null;
+  background_artifact_id?: string | null;
+}
+
+export interface TranscriptionRequest {
+  artifact_id: string;
+  language?: string;
+  speakers?: number;
+}
+
+export interface TranscriptionResult {
+  segments: ScriptLine[];
+  text: string;
+  language: string;
+}
+
+export interface ScriptImportResponse {
+  lines: ScriptLine[];
+}
+
+export interface ScriptTranslateRequest {
+  lines: ScriptLine[];
+  target_language: 'en' | 'zh';
+  polish?: boolean;
+}
+
+export interface ScriptTranslateResult {
+  lines: ScriptLine[];
+}
+
+export interface ScriptSynthesizeRequest {
+  revision: number;
+  line_id: string;
+}
+
+export interface ScriptSynthesizeResult {
+  line_id: string;
+  audio_artifact_id: string;
+  duration_ms: number;
+  overrun_ms: number;
+}
+
+export interface VideoUploadResult {
+  video_artifact_id: string;
+  audio_artifact_id: string;
+  dialogue_artifact_id: string;
+  background_artifact_id: string;
+  duration_ms: number;
+}
+
+export interface ScriptRenderRequest {
+  revision: number;
+  include_video?: boolean;
+  align?: boolean;
+  background_gain_db?: number;
+}
+
+export interface ScriptRenderOverrun {
+  line_id: string;
+  overrun_ms: number;
+}
+
+export interface ScriptRenderResult {
+  audio_artifact_id: string;
+  video_artifact_id: string | null;
+  subtitle_artifact_id: string;
+  overruns: ScriptRenderOverrun[];
+}
+
+// ---- Realtime Extensions: FX, VST3, Hotkeys, Recording, Auto-Tune ----
+
+export type RealtimeEffectStyle = 'clean' | 'electronic' | 'robot' | 'phone';
+
+export interface RealtimeEffectsConfig {
+  denoise?: number;
+  low_db?: number;
+  mid_db?: number;
+  high_db?: number;
+  compression?: number;
+  reverb?: number;
+  delay?: number;
+  space?: number;
+  distortion?: number;
+  style?: RealtimeEffectStyle;
+  vst_id?: string | null;
+  vst_bypass?: boolean;
+}
+
+export interface RealtimeVstPlugin {
+  id: string;
+  name: string;
+}
+
+export interface RealtimeVstListResponse {
+  available: boolean;
+  items: RealtimeVstPlugin[];
+  reason?: string;
+}
+
+export interface RealtimeHotkeyConfig {
+  ptt?: string;
+  next?: string;
+}
+
+export interface RealtimeRecordedEvent {
+  type: 'recorded';
+  raw_artifact_id: string;
+  processed_artifact_id: string;
+  duration_ms: number;
+}
+
+export interface RealtimeTuneRequest {
+  block_ms: number;
+  latency_ms: number;
+  inference_ms: number;
+  dropped_blocks: number;
+  buffer_ms: number;
+  gpu_load?: number | null;
+}
+
+export interface RealtimeTuneResult {
+  block_ms: number;
+  buffer_ms: number;
+  reason: string;
 }

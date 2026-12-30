@@ -4,6 +4,7 @@
 
 ## 开始之前
 
+- 新增功能或重构时，按模块职责放置代码，并核对对应的验收条件。参见[项目结构与代码规范](docs/project-structure.md)和[实施计划](docs/implementation-plan.md)。
 - 先搜索现有 Issue 和 Pull Request，避免重复工作。
 - 较大的功能或架构变更先创建 Issue，说明目标、范围和预期行为。
 - 不要提交模型权重、用户音频、缓存、数据库、导出文件或本地环境路径。
@@ -72,7 +73,8 @@ pnpm build
 后端改动至少运行：
 
 ```powershell
-python -m compileall backend/app
+python -m compileall -q backend/desktop_server.py backend/app backend/workers
+python -m unittest discover -s backend/tests -v
 ```
 
 所有改动都运行：

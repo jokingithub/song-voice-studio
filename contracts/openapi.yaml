@@ -16,6 +16,10 @@ tags:
   - name: Voices
   - name: Uploads
   - name: TTS
+  - name: SongWorkflows
+    description: See docs/song-workflows-api.md for audition, selection, undo and batch processing behavior.
+  - name: StudioTools
+    description: See docs/studio-tools-api.md for audio, timeline, training, dubbing and real-time results.
 paths:
   /api/v1/system:
     get:
@@ -214,6 +218,41 @@ paths:
       responses:
         '201':
           description: Voice created
+
+  /api/v1/references:
+    get:
+      tags: [Projects]
+      operationId: listReferences
+      summary: List distinct reference recordings from recent projects, newest first
+      parameters:
+        - in: query
+          name: limit_projects
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+      responses:
+        '200':
+          description: Reference recordings
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [artifact_id, project_id, project_name, filename, created_at, download_url]
+                      properties:
+                        artifact_id: { type: string }
+                        project_id: { type: string }
+                        project_name: { type: string }
+                        filename: { type: string }
+                        sha256: { type: [string, 'null'] }
+                        duration_ms: { type: [integer, 'null'] }
+                        sample_rate: { type: [integer, 'null'] }
+                        size_bytes: { type: [integer, 'null'] }
+                        created_at: { type: string, format: date-time }
+                        download_url: { type: string }
 
   /api/v1/projects:
     get:
@@ -421,10 +460,9 @@ paths:
           application/json:
             schema:
               type: object
-              required: [model_id, preset]
               properties:
-                model_id: { type: string }
-                preset: { type: string }
+                model_id: { type: string, default: bs-roformer }
+                preset: { type: string, enum: [vocal_quality, fast_preview, karaoke_clean], default: vocal_quality }
                 denoise: { type: boolean, default: false }
                 dereverb: { type: boolean, default: false }
       responses:
@@ -466,8 +504,9 @@ paths:
                   type: [string, 'null']
                   description: RVC pitch extractor. The local runner supports rmvpe, crepe, harvest and pm.
                 pitch_shift: { type: integer, minimum: -24, maximum: 24, default: 0 }
-                index_rate: { type: number, minimum: 0, maximum: 1, default: 0.75 }
-                protect: { type: number, minimum: 0, maximum: 1, default: 0.33 }
+                use_index: { type: boolean, default: true, description: Set false to disable RVC index retrieval. }
+                index_rate: { type: number, minimum: 0, maximum: 1, default: 0 }
+                protect: { type: number, minimum: 0, maximum: 1, default: 0.5 }
                 diffusion_steps: { type: integer, minimum: 1, maximum: 200, default: 30 }
                 length_adjust: { type: number, minimum: 0.5, maximum: 2.0, default: 1.0 }
                 inference_cfg_rate: { type: number, minimum: 0, maximum: 2.0, default: 0.7 }
@@ -509,16 +548,19 @@ paths:
                   description: Seed-VC model ID or the scanned RVC .pth model ID.
                 index_model_id: { type: [string, 'null'] }
                 f0_method: { type: [string, 'null'] }
-                index_rate: { type: number, minimum: 0, maximum: 1, default: 0.75 }
-                protect: { type: number, minimum: 0, maximum: 1, default: 0.33 }
+                use_index: { type: boolean, default: true, description: Set false to disable RVC index retrieval. }
+                index_rate: { type: number, minimum: 0, maximum: 1, default: 0 }
+                protect: { type: number, minimum: 0, maximum: 1, default: 0.5 }
                 diffusion_steps: { type: integer, minimum: 1, maximum: 200, default: 30 }
                 length_adjust: { type: number, minimum: 0.5, maximum: 2.0, default: 1.0 }
                 inference_cfg_rate: { type: number, minimum: 0, maximum: 2.0, default: 0.7 }
                 f0_condition: { type: boolean, default: false }
                 auto_f0_adjust: { type: boolean, default: false }
                 pitch_shift: { type: integer, minimum: -24, maximum: 24, default: 0 }
+                instrumental_artifact_id: { type: [string, 'null'], description: Include a separate mix of the converted excerpt with this backing stem. }
+                instrumental_pitch_shift: { type: [integer, 'null'], minimum: -24, maximum: 24, description: Defaults to the vocal shift except for whole octaves. }
                 segment_start_ms: { type: integer, minimum: 0, default: 0 }
-                segment_end_ms: { type: integer, minimum: 1000, maximum: 60000, default: 15000 }
+                segment_end_ms: { type: integer, minimum: 1000, default: 15000, description: Up to 60000 ms after segment_start_ms. }
       responses:
         '202':
           description: Preview conversion job created
@@ -585,6 +627,8 @@ paths:
               properties:
                 vocal_artifact_id: { type: string }
                 instrumental_artifact_id: { type: string }
+                instrumental_pitch_shift: { type: integer, minimum: -24, maximum: 24, default: 0 }
+                original_vocal_artifact_id: { type: [string, 'null'], description: Match this original vocal's level before manual gain and ducking. }
                 vocal_gain_db: { type: number, default: 0 }
                 instrumental_gain_db: { type: number, default: 0 }
                 fade_in_ms: { type: integer, minimum: 0, default: 0 }
@@ -652,6 +696,8 @@ paths:
               properties:
                 vocal_artifact_id: { type: string }
                 instrumental_artifact_id: { type: string }
+                instrumental_pitch_shift: { type: integer, minimum: -24, maximum: 24, default: 0 }
+                original_vocal_artifact_id: { type: [string, 'null'] }
                 segment_start_ms: { type: integer, minimum: 0 }
                 segment_end_ms: { type: integer, minimum: 1000 }
                 vocal_gain_db: { type: number, minimum: -24, maximum: 24, default: 0 }
@@ -685,6 +731,10 @@ paths:
           name: project_id
           required: true
           schema: { type: string }
+        - in: query
+          name: include_history
+          description: Include previous sources and superseded renders.
+          schema: { type: boolean, default: false }
       responses:
         '200':
           description: Artifact list
@@ -698,6 +748,25 @@ paths:
                     type: array
                     items:
                       $ref: './artifact.schema.json'
+
+  /api/v1/artifacts/{artifact_id}/download:
+    get:
+      operationId: downloadArtifact
+      summary: Download an audio artifact or monitor a pitch-shifted instrumental
+      parameters:
+        - in: path
+          name: artifact_id
+          required: true
+          schema: { type: string }
+        - in: query
+          name: pitch_shift
+          schema: { type: integer, minimum: -24, maximum: 24, default: 0 }
+      responses:
+        '200':
+          description: Audio file
+          content:
+            audio/*:
+              schema: { type: string, format: binary }
 
   /api/v1/jobs/{job_id}:
     get:
@@ -735,13 +804,1111 @@ paths:
               schema:
                 $ref: './job.schema.json'
 
+  /api/v1/presets:
+    get:
+      tags: [SongWorkflows]
+      operationId: listPresets
+      responses:
+        '200':
+          description: PresetList
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PresetList' }
+        default: { $ref: '#/components/responses/WorkflowError' }
+    post:
+      tags: [SongWorkflows]
+      operationId: createPreset
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PresetInput' }
+      responses:
+        '201':
+          description: Preset
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Preset' }
+        default: { $ref: '#/components/responses/WorkflowError' }
+  /api/v1/presets/{preset_id}:
+    parameters:
+      - { in: path, name: preset_id, required: true, schema: { type: string } }
+    delete:
+      tags: [SongWorkflows]
+      operationId: deletePreset
+      responses:
+        '204':
+          description: Preset deleted
+        default: { $ref: '#/components/responses/WorkflowError' }
+  /api/v1/projects/{project_id}/versions:
+    parameters:
+      - { in: path, name: project_id, required: true, schema: { type: string } }
+    get:
+      tags: [SongWorkflows]
+      operationId: listSongVersions
+      responses:
+        '200':
+          description: SongVersionList
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SongVersionList' }
+        default: { $ref: '#/components/responses/WorkflowError' }
+    post:
+      tags: [SongWorkflows]
+      operationId: saveSongVersion
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SongVersionInput' }
+      responses:
+        '201':
+          description: SongVersion
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SongVersion' }
+        default: { $ref: '#/components/responses/WorkflowError' }
+  /api/v1/projects/{project_id}/versions/{version_id}/restore:
+    parameters:
+      - { in: path, name: project_id, required: true, schema: { type: string } }
+      - { in: path, name: version_id, required: true, schema: { type: string } }
+    post:
+      tags: [SongWorkflows]
+      operationId: restoreSongVersion
+      responses:
+        '200':
+          description: SongVersion
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SongVersion' }
+        default: { $ref: '#/components/responses/WorkflowError' }
+  /api/v1/projects/{project_id}/comparisons:
+    parameters:
+      - { in: path, name: project_id, required: true, schema: { type: string } }
+    post:
+      tags: [SongWorkflows]
+      operationId: compareVoices
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ComparisonRequest' }
+      responses:
+        '202':
+          description: Job
+          content:
+            application/json:
+              schema: { $ref: './job.schema.json' }
+        default: { $ref: '#/components/responses/WorkflowError' }
+  /api/v1/projects/{project_id}/edits/preview:
+    parameters:
+      - { in: path, name: project_id, required: true, schema: { type: string } }
+    post:
+      tags: [SongWorkflows]
+      operationId: previewLocalEdit
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EditPreviewRequest' }
+      responses:
+        '202':
+          description: Job
+          content:
+            application/json:
+              schema: { $ref: './job.schema.json' }
+        default: { $ref: '#/components/responses/WorkflowError' }
+  /api/v1/projects/{project_id}/edits/{job_id}/apply:
+    parameters:
+      - { in: path, name: project_id, required: true, schema: { type: string } }
+      - { in: path, name: job_id, required: true, schema: { type: string } }
+    post:
+      tags: [SongWorkflows]
+      operationId: applyLocalEdit
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApplyEditRequest' }
+      responses:
+        '201':
+          description: SongVersion
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SongVersion' }
+        default: { $ref: '#/components/responses/WorkflowError' }
+  /api/v1/batches:
+    get:
+      tags: [SongWorkflows]
+      operationId: listBatches
+      responses:
+        '200':
+          description: BatchList
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BatchList' }
+        default: { $ref: '#/components/responses/WorkflowError' }
+    post:
+      tags: [SongWorkflows]
+      operationId: createBatch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BatchRequest' }
+      responses:
+        '202':
+          description: Batch
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Batch' }
+        default: { $ref: '#/components/responses/WorkflowError' }
+  /api/v1/batches/{batch_id}:
+    parameters:
+      - { in: path, name: batch_id, required: true, schema: { type: string } }
+    get:
+      tags: [SongWorkflows]
+      operationId: getBatch
+      responses:
+        '200':
+          description: Batch
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Batch' }
+        default: { $ref: '#/components/responses/WorkflowError' }
+  /api/v1/batches/{batch_id}/cancel:
+    parameters:
+      - { in: path, name: batch_id, required: true, schema: { type: string } }
+    post:
+      tags: [SongWorkflows]
+      operationId: cancelBatch
+      responses:
+        '202':
+          description: Batch
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Batch' }
+        default: { $ref: '#/components/responses/WorkflowError' }
+  /api/v1/batches/{batch_id}/items/{item_id}/cancel:
+    parameters:
+      - { in: path, name: batch_id, required: true, schema: { type: string } }
+      - { in: path, name: item_id, required: true, schema: { type: string } }
+    post:
+      tags: [SongWorkflows]
+      operationId: cancelBatchItem
+      responses:
+        '202':
+          description: Batch
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Batch' }
+        default: { $ref: '#/components/responses/WorkflowError' }
+  /api/v1/batches/{batch_id}/items/{item_id}/retry:
+    parameters:
+      - { in: path, name: batch_id, required: true, schema: { type: string } }
+      - { in: path, name: item_id, required: true, schema: { type: string } }
+    post:
+      tags: [SongWorkflows]
+      operationId: retryBatchItem
+      responses:
+        '202':
+          description: Batch
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Batch' }
+        default: { $ref: '#/components/responses/WorkflowError' }
+
+  /api/v1/projects/{project_id}/jobs:
+    parameters:
+      - { in: path, name: project_id, required: true, schema: { type: string } }
+    get:
+      tags: [StudioTools]
+      operationId: listProjectJobs
+      parameters:
+        - { in: query, name: type, schema: { $ref: './job.schema.json#/properties/type' } }
+        - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        '200':
+          description: ProjectJobs
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectJobs' }
+        '404': { $ref: '#/components/responses/WorkflowError' }
+        '422': { $ref: '#/components/responses/WorkflowError' }
+  /api/v1/projects/{project_id}/analysis:
+    parameters:
+      - { in: path, name: project_id, required: true, schema: { type: string } }
+    post:
+      tags: [StudioTools]
+      operationId: analyzeAudio
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AnalysisRequest' }
+      responses:
+        '202':
+          description: Job
+          content:
+            application/json:
+              schema: { $ref: './job.schema.json' }
+        '404': { $ref: '#/components/responses/WorkflowError' }
+        '409': { $ref: '#/components/responses/WorkflowError' }
+        '422': { $ref: '#/components/responses/WorkflowError' }
+  /api/v1/projects/{project_id}/restoration:
+    parameters:
+      - { in: path, name: project_id, required: true, schema: { type: string } }
+    post:
+      tags: [StudioTools]
+      operationId: restoreAudio
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RestorationRequest' }
+      responses:
+        '202':
+          description: Job
+          content:
+            application/json:
+              schema: { $ref: './job.schema.json' }
+        '404': { $ref: '#/components/responses/WorkflowError' }
+        '409': { $ref: '#/components/responses/WorkflowError' }
+        '422': { $ref: '#/components/responses/WorkflowError' }
+  /api/v1/projects/{project_id}/stems:
+    parameters:
+      - { in: path, name: project_id, required: true, schema: { type: string } }
+    post:
+      tags: [StudioTools]
+      operationId: separateStems
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StemsRequest' }
+      responses:
+        '202':
+          description: Job
+          content:
+            application/json:
+              schema: { $ref: './job.schema.json' }
+        '404': { $ref: '#/components/responses/WorkflowError' }
+        '409': { $ref: '#/components/responses/WorkflowError' }
+        '422': { $ref: '#/components/responses/WorkflowError' }
+  /api/v1/projects/{project_id}/slices:
+    parameters:
+      - { in: path, name: project_id, required: true, schema: { type: string } }
+    post:
+      tags: [StudioTools]
+      operationId: sliceAudio
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SlicesRequest' }
+      responses:
+        '202':
+          description: Job
+          content:
+            application/json:
+              schema: { $ref: './job.schema.json' }
+        '404': { $ref: '#/components/responses/WorkflowError' }
+        '409': { $ref: '#/components/responses/WorkflowError' }
+        '422': { $ref: '#/components/responses/WorkflowError' }
+  /api/v1/projects/{project_id}/timeline:
+    parameters:
+      - { in: path, name: project_id, required: true, schema: { type: string } }
+    get:
+      tags: [StudioTools]
+      operationId: getTimeline
+      responses:
+        '200':
+          description: Timeline
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Timeline' }
+        '404': { $ref: '#/components/responses/WorkflowError' }
+        '422': { $ref: '#/components/responses/WorkflowError' }
+    put:
+      tags: [StudioTools]
+      operationId: saveTimeline
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Timeline' }
+      responses:
+        '200':
+          description: Timeline
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Timeline' }
+        '404': { $ref: '#/components/responses/WorkflowError' }
+        '409': { $ref: '#/components/responses/WorkflowError' }
+        '422': { $ref: '#/components/responses/WorkflowError' }
+  /api/v1/projects/{project_id}/timeline/undo:
+    parameters:
+      - { in: path, name: project_id, required: true, schema: { type: string } }
+    post:
+      tags: [StudioTools]
+      operationId: undoTimelineChange
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TimelineRevision' }
+      responses:
+        '200':
+          description: Timeline
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Timeline' }
+        '404': { $ref: '#/components/responses/WorkflowError' }
+        '409': { $ref: '#/components/responses/WorkflowError' }
+        '422': { $ref: '#/components/responses/WorkflowError' }
+  /api/v1/projects/{project_id}/timeline/render:
+    parameters:
+      - { in: path, name: project_id, required: true, schema: { type: string } }
+    post:
+      tags: [StudioTools]
+      operationId: renderTimeline
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TimelineRender' }
+      responses:
+        '202':
+          description: Job
+          content:
+            application/json:
+              schema: { $ref: './job.schema.json' }
+        '404': { $ref: '#/components/responses/WorkflowError' }
+        '409': { $ref: '#/components/responses/WorkflowError' }
+        '422': { $ref: '#/components/responses/WorkflowError' }
+  /api/v1/projects/{project_id}/training/prepare:
+    parameters:
+      - { in: path, name: project_id, required: true, schema: { type: string } }
+    post:
+      tags: [StudioTools]
+      operationId: prepareTrainingClips
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrainingPrepareRequest' }
+      responses:
+        '202':
+          description: Job
+          content:
+            application/json:
+              schema: { $ref: './job.schema.json' }
+        '404': { $ref: '#/components/responses/WorkflowError' }
+        '409': { $ref: '#/components/responses/WorkflowError' }
+        '422': { $ref: '#/components/responses/WorkflowError' }
+  /api/v1/projects/{project_id}/training/run:
+    parameters:
+      - { in: path, name: project_id, required: true, schema: { type: string } }
+    post:
+      tags: [StudioTools]
+      operationId: trainRvcVoice
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrainingRunRequest' }
+      responses:
+        '202':
+          description: Job
+          content:
+            application/json:
+              schema: { $ref: './job.schema.json' }
+        '404': { $ref: '#/components/responses/WorkflowError' }
+        '409': { $ref: '#/components/responses/WorkflowError' }
+        '422': { $ref: '#/components/responses/WorkflowError' }
+  /api/v1/projects/{project_id}/training/listen:
+    parameters:
+      - { in: path, name: project_id, required: true, schema: { type: string } }
+    post:
+      tags: [StudioTools]
+      operationId: listenToRvcCheckpoint
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrainingListenRequest' }
+      responses:
+        '202':
+          description: Job
+          content:
+            application/json:
+              schema: { $ref: './job.schema.json' }
+        '404': { $ref: '#/components/responses/WorkflowError' }
+        '409': { $ref: '#/components/responses/WorkflowError' }
+        '422': { $ref: '#/components/responses/WorkflowError' }
+  /api/v1/projects/{project_id}/training/export:
+    parameters:
+      - { in: path, name: project_id, required: true, schema: { type: string } }
+    post:
+      tags: [StudioTools]
+      operationId: exportRvcCheckpoint
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrainingExportRequest' }
+      responses:
+        '202':
+          description: Job
+          content:
+            application/json:
+              schema: { $ref: './job.schema.json' }
+        '404': { $ref: '#/components/responses/WorkflowError' }
+        '409': { $ref: '#/components/responses/WorkflowError' }
+        '422': { $ref: '#/components/responses/WorkflowError' }
+  /api/v1/projects/{project_id}/transcription:
+    parameters:
+      - { in: path, name: project_id, required: true, schema: { type: string } }
+    post:
+      tags: [StudioTools]
+      operationId: transcribeAudio
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TranscriptionRequest' }
+      responses:
+        '202':
+          description: Job
+          content:
+            application/json:
+              schema: { $ref: './job.schema.json' }
+        '404': { $ref: '#/components/responses/WorkflowError' }
+        '409': { $ref: '#/components/responses/WorkflowError' }
+        '422': { $ref: '#/components/responses/WorkflowError' }
+  /api/v1/projects/{project_id}/script:
+    parameters:
+      - { in: path, name: project_id, required: true, schema: { type: string } }
+    get:
+      tags: [StudioTools]
+      operationId: getScript
+      responses:
+        '200':
+          description: ScriptState
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ScriptState' }
+        '404': { $ref: '#/components/responses/WorkflowError' }
+        '422': { $ref: '#/components/responses/WorkflowError' }
+    put:
+      tags: [StudioTools]
+      operationId: saveScript
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ScriptState' }
+      responses:
+        '200':
+          description: ScriptState
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ScriptState' }
+        '404': { $ref: '#/components/responses/WorkflowError' }
+        '409': { $ref: '#/components/responses/WorkflowError' }
+        '422': { $ref: '#/components/responses/WorkflowError' }
+  /api/v1/projects/{project_id}/script/import:
+    parameters:
+      - { in: path, name: project_id, required: true, schema: { type: string } }
+    post:
+      tags: [StudioTools]
+      operationId: importScript
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ScriptImport' }
+      responses:
+        '200':
+          description: ScriptLines
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ScriptLines' }
+        '404': { $ref: '#/components/responses/WorkflowError' }
+        '422': { $ref: '#/components/responses/WorkflowError' }
+  /api/v1/projects/{project_id}/script/subtitles:
+    parameters:
+      - { in: path, name: project_id, required: true, schema: { type: string } }
+    post:
+      tags: [StudioTools]
+      operationId: exportSubtitles
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ScriptLines' }
+      responses:
+        '200':
+          description: SubRip subtitles in UTF-8
+          content:
+            application/x-subrip:
+              schema: { type: string }
+        '404': { $ref: '#/components/responses/WorkflowError' }
+        '422': { $ref: '#/components/responses/WorkflowError' }
+  /api/v1/projects/{project_id}/script/translate:
+    parameters:
+      - { in: path, name: project_id, required: true, schema: { type: string } }
+    post:
+      tags: [StudioTools]
+      operationId: translateScript
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TranslateRequest' }
+      responses:
+        '202':
+          description: Job
+          content:
+            application/json:
+              schema: { $ref: './job.schema.json' }
+        '404': { $ref: '#/components/responses/WorkflowError' }
+        '422': { $ref: '#/components/responses/WorkflowError' }
+  /api/v1/projects/{project_id}/script/synthesize:
+    parameters:
+      - { in: path, name: project_id, required: true, schema: { type: string } }
+    post:
+      tags: [StudioTools]
+      operationId: synthesizeScriptLine
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SynthesizeLineRequest' }
+      responses:
+        '202':
+          description: Job
+          content:
+            application/json:
+              schema: { $ref: './job.schema.json' }
+        '404': { $ref: '#/components/responses/WorkflowError' }
+        '409': { $ref: '#/components/responses/WorkflowError' }
+        '422': { $ref: '#/components/responses/WorkflowError' }
+  /api/v1/projects/{project_id}/video:
+    parameters:
+      - { in: path, name: project_id, required: true, schema: { type: string } }
+    post:
+      tags: [StudioTools]
+      operationId: uploadVideo
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: '#/components/schemas/VideoUpload' }
+      responses:
+        '202':
+          description: Job
+          content:
+            application/json:
+              schema: { $ref: './job.schema.json' }
+        '404': { $ref: '#/components/responses/WorkflowError' }
+        '422': { $ref: '#/components/responses/WorkflowError' }
+  /api/v1/projects/{project_id}/script/render:
+    parameters:
+      - { in: path, name: project_id, required: true, schema: { type: string } }
+    post:
+      tags: [StudioTools]
+      operationId: renderScript
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ScriptRenderRequest' }
+      responses:
+        '202':
+          description: Job
+          content:
+            application/json:
+              schema: { $ref: './job.schema.json' }
+        '404': { $ref: '#/components/responses/WorkflowError' }
+        '409': { $ref: '#/components/responses/WorkflowError' }
+        '422': { $ref: '#/components/responses/WorkflowError' }
+  /api/v1/realtime/vst:
+    get:
+      tags: [StudioTools]
+      operationId: listRealtimeVstPlugins
+      responses:
+        '200':
+          description: VstCatalog
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VstCatalog' }
+  /api/v1/realtime/tune:
+    post:
+      tags: [StudioTools]
+      operationId: tuneRealtimeBuffer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TuneRequest' }
+      responses:
+        '200':
+          description: TuneResponse
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TuneResponse' }
+        '422': { $ref: '#/components/responses/WorkflowError' }
+
 components:
+  responses:
+    WorkflowError:
+      description: Invalid input, missing resource, stale project state or validation failure
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [detail]
+            properties:
+              detail: { type: [string, array] }
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
   schemas:
+    ConversionSettings:
+      type: object
+      required: [engine]
+      properties:
+        engine: { type: string, enum: [rvc, seedvc] }
+        voice_model_id: { type: [string, 'null'] }
+        reference_artifact_id: { type: [string, 'null'] }
+        index_model_id: { type: [string, 'null'] }
+        f0_method: { type: [string, 'null'] }
+        pitch_shift: { type: integer, minimum: -24, maximum: 24, default: 0 }
+        index_rate: { type: number, minimum: 0, maximum: 1, default: 0 }
+        protect: { type: number, minimum: 0, maximum: 1, default: 0.5 }
+        use_index: { type: boolean, default: true }
+        diffusion_steps: { type: integer, minimum: 1, maximum: 200, default: 30 }
+        length_adjust: { type: number, minimum: 0.5, maximum: 2, default: 1 }
+        inference_cfg_rate: { type: number, minimum: 0, maximum: 2, default: 0.7 }
+        f0_condition: { type: boolean, default: false }
+        auto_f0_adjust: { type: boolean, default: false }
+    MixSettings:
+      type: object
+      properties:
+        instrumental_pitch_shift: { type: integer, minimum: -24, maximum: 24, default: 0 }
+        vocal_gain_db: { type: number, minimum: -24, maximum: 24, default: 0 }
+        instrumental_gain_db: { type: number, minimum: -24, maximum: 24, default: 0 }
+        fade_in_ms: { type: integer, minimum: 0, maximum: 120000, default: 0 }
+        fade_out_ms: { type: integer, minimum: 0, maximum: 120000, default: 0 }
+        auto_loudness: { type: boolean, default: false }
+        format: { type: string, enum: [wav, mp3], default: wav }
+        sample_rate: { type: integer, enum: [22050, 44100, 48000], default: 44100 }
+        preset: { type: string, enum: [standard, natural, clear, soft], default: standard }
+        auto_balance: { type: [boolean, 'null'] }
+        music_ducking: { type: [boolean, 'null'] }
+        ducking_db: { type: [number, 'null'], minimum: 0, maximum: 12 }
+        clarity: { type: [number, 'null'], minimum: 0, maximum: 1 }
+        naturalness: { type: [number, 'null'], minimum: 0, maximum: 1 }
+    NamedConversion:
+      type: object
+      required: [name, conversion]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        conversion: { $ref: '#/components/schemas/ConversionSettings' }
+    PresetInput:
+      allOf:
+        - $ref: '#/components/schemas/NamedConversion'
+        - type: object
+          properties:
+            mix: { $ref: '#/components/schemas/MixSettings' }
+    Preset:
+      allOf:
+        - $ref: '#/components/schemas/PresetInput'
+        - type: object
+          required: [id, created_at, mix]
+          properties:
+            id: { type: string }
+            created_at: { type: string, format: date-time }
+    PresetList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Preset' } }
+    SongVersionInput:
+      allOf:
+        - $ref: '#/components/schemas/PresetInput'
+        - type: object
+          properties:
+            vocal_artifact_id: { type: [string, 'null'] }
+    SongVersion:
+      allOf:
+        - $ref: '#/components/schemas/Preset'
+        - type: object
+          required: [project_id, source_artifact_id, vocal_artifact_id, parent_version_id]
+          properties:
+            project_id: { type: string }
+            source_artifact_id: { type: string }
+            vocal_artifact_id: { type: string }
+            parent_version_id: { type: [string, 'null'] }
+    SongVersionList:
+      type: object
+      required: [items, active_version_id]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/SongVersion' } }
+        active_version_id: { type: [string, 'null'] }
+    ComparisonRequest:
+      type: object
+      required: [vocal_artifact_id, segment_start_ms, segment_end_ms, variants]
+      description: Compare the same excerpt of up to 60000 ms. Completed Job.metrics.variants is an ordered list of ComparisonResult.
+      properties:
+        vocal_artifact_id: { type: string, minLength: 1 }
+        instrumental_artifact_id: { type: [string, 'null'] }
+        segment_start_ms: { type: integer, minimum: 0 }
+        segment_end_ms: { type: integer, minimum: 1 }
+        variants: { type: array, minItems: 2, maxItems: 8, items: { $ref: '#/components/schemas/NamedConversion' } }
+    ComparisonResult:
+      allOf:
+        - $ref: '#/components/schemas/NamedConversion'
+        - type: object
+          required: [preview_artifact_id, preview_mix_artifact_id]
+          properties:
+            preview_artifact_id: { type: string }
+            preview_mix_artifact_id: { type: [string, 'null'] }
+    EditPreviewRequest:
+      type: object
+      required: [base_artifact_id, vocal_artifact_id, segment_start_ms, segment_end_ms, conversion]
+      description: Replace 100–60000 ms within the active base. Job.metrics includes the request and preview_artifact_id for the full track.
+      properties:
+        base_artifact_id: { type: string, minLength: 1 }
+        vocal_artifact_id: { type: string, minLength: 1 }
+        segment_start_ms: { type: integer, minimum: 0 }
+        segment_end_ms: { type: integer, minimum: 100 }
+        crossfade_ms: { type: integer, minimum: 0, maximum: 500, default: 30 }
+        conversion: { $ref: '#/components/schemas/ConversionSettings' }
+    ApplyEditRequest:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80, default: 局部重做 }
+        mix: { $ref: '#/components/schemas/MixSettings' }
+    BatchRequest:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, minItems: 1, maxItems: 100, items: { $ref: '#/components/schemas/BatchItemInput' } }
+    BatchItemInput:
+      type: object
+      required: [project_id, source_artifact_id]
+      properties:
+        project_id: { type: string, minLength: 1 }
+        source_artifact_id: { type: string, minLength: 1 }
+        separation:
+          type: object
+          properties:
+            model_id: { type: string, default: bs-roformer }
+            preset: { type: string, enum: [vocal_quality, fast_preview, karaoke_clean], default: vocal_quality }
+            denoise: { type: boolean, default: false }
+            dereverb: { type: boolean, default: false }
+        conversion: { $ref: '#/components/schemas/ConversionSettings' }
+        mix: { $ref: '#/components/schemas/MixSettings' }
+    BatchStatus: { type: string, enum: [queued, running, completed, failed, cancelled] }
+    BatchItem:
+      type: object
+      required: [id, project_id, source_artifact_id, filename, status, stage, progress, job_id, error_message, output_artifact_id, output_path]
+      properties:
+        id: { type: string }
+        project_id: { type: string }
+        source_artifact_id: { type: string }
+        filename: { type: string }
+        status: { $ref: '#/components/schemas/BatchStatus' }
+        stage: { type: string, enum: [separation, conversion, mixing] }
+        progress: { type: integer, minimum: 0, maximum: 100 }
+        job_id: { type: [string, 'null'] }
+        error_message: { type: [string, 'null'] }
+        output_artifact_id: { type: [string, 'null'] }
+        output_path: { type: [string, 'null'] }
+    Batch:
+      type: object
+      required: [id, created_at, status, items]
+      properties:
+        id: { type: string }
+        created_at: { type: string, format: date-time }
+        status: { $ref: '#/components/schemas/BatchStatus' }
+        items: { type: array, items: { $ref: '#/components/schemas/BatchItem' } }
+    BatchList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Batch' } }
+    ProjectJobs:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: './job.schema.json' } }
+    AnalysisRequest:
+      type: object
+      description: The optional end time must follow the start time.
+      additionalProperties: false
+      required: [artifact_id]
+      properties:
+        artifact_id: { type: string, minLength: 1 }
+        start_ms: { type: integer, minimum: 0, default: 0 }
+        end_ms: { type: [integer, 'null'], exclusiveMinimum: 0 }
+        compare_artifact_id: { type: [string, 'null'], minLength: 1 }
+    RestorationRequest:
+      type: object
+      description: The optional end time must follow the start time.
+      additionalProperties: false
+      required: [artifact_id]
+      properties:
+        artifact_id: { type: string, minLength: 1 }
+        start_ms: { type: integer, minimum: 0, default: 0 }
+        end_ms: { type: [integer, 'null'], exclusiveMinimum: 0 }
+        denoise: { type: boolean, default: true }
+        dereverb: { type: boolean, default: false }
+        hum_hz: { type: integer, enum: [0, 50, 60], default: 0 }
+        deess: { type: boolean, default: false }
+        deplosive: { type: boolean, default: false }
+        enhance: { type: boolean, default: false }
+        target_lufs: { type: [number, 'null'], minimum: -36, maximum: -8 }
+        super_resolution: { type: boolean, default: false }
+    StemsRequest:
+      type: object
+      additionalProperties: false
+      required: [artifact_id]
+      properties:
+        artifact_id: { type: string, minLength: 1 }
+        mode: { type: string, enum: [all, band, vocals], default: all }
+    SlicesRequest:
+      type: object
+      description: The minimum clip length cannot exceed the maximum clip length.
+      additionalProperties: false
+      required: [artifact_id]
+      properties:
+        artifact_id: { type: string, minLength: 1 }
+        threshold_db: { type: number, minimum: -100, maximum: 0, default: -40 }
+        min_silence_ms: { type: integer, minimum: 10, maximum: 60000, default: 300 }
+        min_clip_ms: { type: integer, minimum: 10, maximum: 600000, default: 250 }
+        padding_ms: { type: integer, minimum: 0, maximum: 30000, default: 50 }
+        max_clip_ms: { type: integer, minimum: 10, maximum: 600000, default: 30000 }
+    PitchPoint:
+      type: object
+      required: [time_ms, midi]
+      properties:
+        time_ms: { type: integer, minimum: 0 }
+        midi: { type: number, minimum: 0, maximum: 127 }
+    Tuning:
+      type: object
+      properties:
+        root: { type: integer, minimum: 0, maximum: 11, default: 0 }
+        scale: { type: string, enum: [chromatic, major, minor], default: chromatic }
+        target_midi: { type: [number, 'null'], minimum: 0, maximum: 127 }
+        strength: { type: number, minimum: 0, maximum: 1, default: 1 }
+        curve: { type: array, items: { $ref: '#/components/schemas/PitchPoint' } }
+    Clip:
+      type: object
+      description: End follows start. Fades must fit the clip and curve times increase within the clip.
+      required: [id, artifact_id, start_ms, end_ms, position_ms]
+      properties:
+        id: { type: string, minLength: 1 }
+        artifact_id: { type: string, minLength: 1 }
+        start_ms: { type: integer, minimum: 0 }
+        end_ms: { type: integer, minimum: 0 }
+        position_ms: { type: integer, minimum: 0 }
+        gain_db: { type: number, minimum: -96, maximum: 24, default: 0 }
+        pitch_shift: { type: number, minimum: -24, maximum: 24, default: 0 }
+        fade_in_ms: { type: integer, minimum: 0, default: 0 }
+        fade_out_ms: { type: integer, minimum: 0, default: 0 }
+        conversion: { anyOf: [{ $ref: '#/components/schemas/ConversionSettings' }, { type: 'null' }] }
+        tuning: { anyOf: [{ $ref: '#/components/schemas/Tuning' }, { type: 'null' }] }
+    Track:
+      type: object
+      description: Clip IDs must be unique within the track.
+      required: [id, name, clips]
+      properties:
+        id: { type: string, minLength: 1 }
+        name: { type: string, minLength: 1 }
+        mute: { type: boolean, default: false }
+        solo: { type: boolean, default: false }
+        pan: { type: number, minimum: -1, maximum: 1, default: 0 }
+        gain_db: { type: number, minimum: -96, maximum: 24, default: 0 }
+        clips: { type: array, items: { $ref: '#/components/schemas/Clip' } }
+    Timeline:
+      type: object
+      description: Track IDs must be unique. Saving requires the current revision.
+      required: [revision, tracks]
+      properties:
+        revision: { type: integer, minimum: 0 }
+        tracks: { type: array, items: { $ref: '#/components/schemas/Track' } }
+    TimelineRevision:
+      type: object
+      required: [revision]
+      properties:
+        revision: { type: integer, minimum: 0 }
+    TimelineRender:
+      type: object
+      description: Render the saved revision. The optional end time must follow the start time.
+      required: [revision]
+      properties:
+        revision: { type: integer, minimum: 0 }
+        preview: { type: boolean, default: false }
+        start_ms: { type: integer, minimum: 0, default: 0 }
+        end_ms: { type: [integer, 'null'], minimum: 0 }
+        export_stems: { type: boolean, default: true }
+    TrainingPrepareRequest:
+      type: object
+      required: [artifact_ids]
+      properties:
+        artifact_ids: { type: array, minItems: 1, uniqueItems: true, items: { type: string, minLength: 1 } }
+        denoise: { type: boolean, default: true }
+        dereverb: { type: boolean, default: false }
+        min_silence_ms: { type: integer, minimum: 0, maximum: 10000, default: 300 }
+        max_clip_ms: { type: integer, minimum: 350, maximum: 30000, default: 10000 }
+    TrainingRunRequest:
+      type: object
+      description: Set epochs to the target total. Resuming requires the original clips and a checkpoint below that total.
+      required: [prepare_job_id, clip_ids]
+      properties:
+        prepare_job_id: { type: string, minLength: 1 }
+        clip_ids: { type: array, minItems: 1, uniqueItems: true, items: { type: string, minLength: 1 } }
+        epochs: { type: integer, minimum: 1, maximum: 20000, default: 10 }
+        batch_size: { type: integer, minimum: 1, maximum: 32, default: 2 }
+        save_every: { type: integer, minimum: 1, maximum: 20000, default: 1 }
+        learning_rate: { type: number, exclusiveMinimum: 0, maximum: 0.01, default: 0.0001 }
+        resume_job_id: { type: [string, 'null'], minLength: 1 }
+        resume_epoch: { type: [integer, 'null'], minimum: 1 }
+    TrainingListenRequest:
+      type: object
+      required: [training_job_id, epoch, artifact_id]
+      properties:
+        training_job_id: { type: string, minLength: 1 }
+        epoch: { type: integer, minimum: 1 }
+        artifact_id: { type: string, minLength: 1 }
+    TrainingExportRequest:
+      type: object
+      description: Name must be a valid filename stem.
+      required: [training_job_id, epoch, name]
+      properties:
+        training_job_id: { type: string, minLength: 1 }
+        epoch: { type: integer, minimum: 1 }
+        name: { type: string, minLength: 1, maxLength: 80 }
+    TranscriptionRequest:
+      type: object
+      additionalProperties: false
+      required: [artifact_id]
+      properties:
+        artifact_id: { type: string, minLength: 1, maxLength: 128 }
+        language: { type: string, default: auto, pattern: '^(auto|[a-z]{2,3})$' }
+        speakers: { type: integer, minimum: 1, maximum: 32, default: 1 }
+    ScriptLine:
+      type: object
+      description: End follows start. A selected audio artifact must be in versions.
+      additionalProperties: false
+      required: [id, start_ms, end_ms, speaker, text]
+      properties:
+        id: { type: string, minLength: 1, maxLength: 128 }
+        start_ms: { type: integer, minimum: 0, exclusiveMaximum: 360000000 }
+        end_ms: { type: integer, minimum: 0, exclusiveMaximum: 360000000 }
+        speaker: { type: string, minLength: 1, maxLength: 128 }
+        text: { type: string, minLength: 1, maxLength: 10000 }
+        translation: { type: string, maxLength: 10000, default: '' }
+        versions: { type: array, uniqueItems: true, items: { type: string, minLength: 1, maxLength: 128 } }
+        selected_artifact_id: { type: [string, 'null'], minLength: 1, maxLength: 128 }
+    ScriptRole:
+      type: object
+      additionalProperties: false
+      required: [name, prompt_artifact_id]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 128 }
+        prompt_artifact_id: { type: string, minLength: 1, maxLength: 128 }
+        prompt_text: { type: string, maxLength: 2000, default: '' }
+        instruction: { type: string, maxLength: 2000, default: '' }
+        speed: { type: number, minimum: 0.5, maximum: 2, default: 1 }
+    ScriptState:
+      type: object
+      description: Line IDs and role names must be unique. Saving requires the current revision.
+      additionalProperties: false
+      properties:
+        lines: { type: array, maxItems: 10000, items: { $ref: '#/components/schemas/ScriptLine' } }
+        revision: { type: integer, minimum: 0, default: 0 }
+        roles: { type: array, items: { $ref: '#/components/schemas/ScriptRole' } }
+        video_artifact_id: { type: [string, 'null'], minLength: 1, maxLength: 128 }
+        background_artifact_id: { type: [string, 'null'], minLength: 1, maxLength: 128 }
+    ScriptImport:
+      type: object
+      description: Preview SRT or plain text before saving the script.
+      additionalProperties: false
+      required: [text]
+      properties:
+        text: { type: string, minLength: 1, maxLength: 4000000 }
+    ScriptLines:
+      type: object
+      additionalProperties: false
+      required: [lines]
+      properties:
+        lines: { type: array, minItems: 1, maxItems: 10000, items: { $ref: '#/components/schemas/ScriptLine' } }
+    TranslateRequest:
+      type: object
+      additionalProperties: false
+      required: [lines, target_language]
+      properties:
+        lines: { type: array, minItems: 1, maxItems: 10000, items: { $ref: '#/components/schemas/ScriptLine' } }
+        target_language: { type: string, enum: [en, zh] }
+        polish: { type: boolean, default: false }
+    SynthesizeLineRequest:
+      type: object
+      additionalProperties: false
+      required: [revision, line_id]
+      properties:
+        revision: { type: integer, minimum: 0 }
+        line_id: { type: string, minLength: 1, maxLength: 128 }
+    ScriptRenderRequest:
+      type: object
+      additionalProperties: false
+      required: [revision]
+      properties:
+        revision: { type: integer, minimum: 0 }
+        include_video: { type: boolean, default: false }
+        align: { type: boolean, default: true }
+        background_gain_db: { type: number, minimum: -96, maximum: 24, default: 0 }
+    VideoUpload:
+      type: object
+      description: Upload a nonempty MP4 or MKV file.
+      required: [file]
+      properties:
+        file: { type: string, format: binary, contentMediaType: application/octet-stream }
+    VstPlugin:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
+    VstCatalog:
+      type: object
+      required: [available, items]
+      properties:
+        available: { type: boolean }
+        items: { type: array, items: { $ref: '#/components/schemas/VstPlugin' } }
+        reason: { type: string }
+    TuneRequest:
+      type: object
+      required: [block_ms, latency_ms, inference_ms, dropped_blocks, buffer_ms]
+      properties:
+        block_ms: { type: integer, minimum: 80, maximum: 400, multipleOf: 20 }
+        latency_ms: { type: number, minimum: 0 }
+        inference_ms: { type: number, minimum: 0 }
+        dropped_blocks: { type: integer, minimum: 0 }
+        buffer_ms: { type: integer, minimum: 0, maximum: 1000 }
+        gpu_load: { type: [number, 'null'], minimum: 0, maximum: 100 }
+    TuneResponse:
+      type: object
+      required: [block_ms, buffer_ms, reason]
+      properties:
+        block_ms: { type: integer }
+        buffer_ms: { type: integer }
+        reason: { type: string }
     Error:
       type: object
       required: [error]

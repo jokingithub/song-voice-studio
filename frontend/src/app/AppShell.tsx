@@ -1,54 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import {
-  Clock,
-  Disc3,
-  MessageSquareText,
-  Mic,
-  Package,
-  PanelLeftClose,
-  PanelLeftOpen,
-  SlidersHorizontal,
-  AudioWaveform,
-} from 'lucide-react';
+import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { NAV_GROUPS, pageTitleForPath } from '@/app/navigation';
+import { ConfirmModal } from '@/components/ui/ConfirmModal';
 import { useSettingsStore } from '@/stores/settingsStore';
-import { ConfirmModal } from '@/components/ConfirmModal';
 
 const LS_RAIL_COLLAPSED = 'svs_rail_collapsed';
-
-const NAV_GROUPS = [
-  {
-    label: '创作',
-    items: [
-      { to: '/projects', label: '歌曲工作台', icon: AudioWaveform, matchPrefix: '/projects' },
-      { to: '/realtime', label: '实时变声', icon: Mic },
-      { to: '/dubbing', label: '文本配音', icon: MessageSquareText },
-    ],
-  },
-  {
-    label: '资产与引擎',
-    items: [
-      { to: '/voices', label: '音色库', icon: Disc3 },
-      { to: '/models', label: '模型管理', icon: Package },
-      { to: '/history', label: '任务历史', icon: Clock },
-    ],
-  },
-  {
-    label: '环境',
-    items: [{ to: '/settings', label: '系统设置', icon: SlidersHorizontal }],
-  },
-];
-
-function pageTitleForPath(pathname: string): string {
-  if (pathname.startsWith('/projects')) return '歌曲工作台';
-  if (pathname.startsWith('/realtime')) return '实时变声';
-  if (pathname.startsWith('/dubbing')) return '文本配音';
-  if (pathname.startsWith('/voices')) return '音色库';
-  if (pathname.startsWith('/models')) return '模型管理';
-  if (pathname.startsWith('/history')) return '任务历史';
-  if (pathname.startsWith('/settings')) return '系统设置';
-  return '工作台';
-}
 
 export const AppShell: React.FC = () => {
   const {

@@ -1,4 +1,5 @@
 import type {
+  RealtimeHotkeyConfig,
   RealtimeMetricsEvent,
   RealtimeReadyEvent,
   RealtimeStartRequest,
@@ -10,6 +11,7 @@ export interface RealtimeSessionHandlers {
   onAudio?: (audio: Float32Array) => void;
   onEvent?: (event: RealtimeReadyEvent | RealtimeMetricsEvent | Record<string, unknown>) => void;
   onClose?: () => void;
+  onDroppedBlock?: (totalDropped: number) => void;
 }
 
 export interface RealtimeSession {
@@ -18,6 +20,8 @@ export interface RealtimeSession {
     handlers?: RealtimeSessionHandlers,
   ): Promise<RealtimeReadyEvent>;
   sendAudio(audio: Float32Array): void;
+  sendCommand(command: Record<string, unknown>): boolean;
+  getDroppedBlocks(): number;
   stop(): void;
   close(): void;
 }
@@ -28,6 +32,7 @@ class WebSocketRealtimeSession implements RealtimeSession {
   private ready = false;
   private inFlightAudio = 0;
   private queuedAudio: ArrayBuffer[] = [];
+  private droppedBlocks = 0;
   private readonly maxQueuedAudio = 2;
 
   constructor(private readonly path: string, private readonly label: string) {}
@@ -39,6 +44,7 @@ class WebSocketRealtimeSession implements RealtimeSession {
     this.handlers = handlers;
     this.inFlightAudio = 0;
     this.queuedAudio = [];
+    this.droppedBlocks = 0;
     const socket = new WebSocket(studioApi.websocketUrl(this.path));
     socket.binaryType = 'arraybuffer';
     this.socket = socket;
@@ -90,19 +96,27 @@ class WebSocketRealtimeSession implements RealtimeSession {
     });
   }
 
+  sendCommand(command: Record<string, unknown>): boolean {
+    if (!this.socket || !this.ready || this.socket.readyState !== WebSocket.OPEN) return false;
+    this.socket.send(JSON.stringify(command));
+    return true;
+  }
+
+  getDroppedBlocks(): number {
+    return this.droppedBlocks;
+  }
+
   sendAudio(audio: Float32Array): void {
     if (!this.socket || !this.ready || this.socket.readyState !== WebSocket.OPEN) return;
     const copy = audio.slice().buffer;
-    // The server intentionally processes one frame at a time. Bounding the
-    // client-side queue prevents a slow frame from turning into seconds of
-    // stale latency. When the queue is full, keep the newest frame so the
-    // stream recovers quickly after a transient spike.
     if (this.inFlightAudio === 0) {
       this.sendAudioBuffer(copy);
       return;
     }
     if (this.queuedAudio.length >= this.maxQueuedAudio) {
       this.queuedAudio.shift();
+      this.droppedBlocks += 1;
+      this.handlers.onDroppedBlock?.(this.droppedBlocks);
     }
     this.queuedAudio.push(copy);
   }
@@ -145,5 +159,75 @@ export class SeedVcRealtimeSession extends WebSocketRealtimeSession {
 export class RvcRealtimeSession extends WebSocketRealtimeSession {
   constructor() {
     super('/api/v1/realtime/rvc', 'RVC');
+  }
+}
+
+export interface RealtimeHotkeyHandlers {
+  onReady?: () => void;
+  onPtt?: (pressed: boolean) => void;
+  onNext?: () => void;
+  onError?: (message: string) => void;
+  onClose?: () => void;
+}
+
+export class RealtimeHotkeyClient {
+  private socket: WebSocket | null = null;
+
+  connect(config: RealtimeHotkeyConfig, handlers: RealtimeHotkeyHandlers = {}): void {
+    this.close();
+    const socket = new WebSocket(studioApi.websocketUrl('/api/v1/realtime/hotkeys'));
+    this.socket = socket;
+
+    socket.onopen = () => {
+      if (this.socket !== socket) return;
+      socket.send(JSON.stringify(config));
+    };
+
+    socket.onmessage = (message) => {
+      if (this.socket !== socket) return;
+      if (typeof message.data !== 'string') return;
+      let event: Record<string, unknown>;
+      try {
+        event = JSON.parse(message.data) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+      if (event.type === 'ready') {
+        handlers.onReady?.();
+      } else if (event.type === 'ptt') {
+        handlers.onPtt?.(Boolean(event.pressed));
+      } else if (event.type === 'next') {
+        handlers.onNext?.();
+      } else if (event.type === 'error') {
+        handlers.onError?.(String(event.message ?? '全局快捷键注册失败'));
+      }
+    };
+
+    socket.onerror = () => {
+      if (this.socket !== socket) return;
+      handlers.onError?.('全局快捷键 WebSocket 连接失败');
+    };
+
+    socket.onclose = () => {
+      if (this.socket !== socket) return;
+      this.socket = null;
+      handlers.onClose?.();
+    };
+  }
+
+  close(): void {
+    if (this.socket) {
+      const s = this.socket;
+      this.socket = null;
+      s.onopen = null;
+      s.onmessage = null;
+      s.onerror = null;
+      s.onclose = null;
+      try {
+        s.close();
+      } catch {
+        // Ignore close errors.
+      }
+    }
   }
 }

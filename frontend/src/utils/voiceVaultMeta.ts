@@ -20,11 +20,27 @@ export function readVoiceMetaMap(): Record<string, StoredVoiceMeta> {
   }
 }
 
+export function writeVoiceMetaMap(map: Record<string, StoredVoiceMeta>): void {
+  try {
+    localStorage.setItem(LS_VOICE_META, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota or private-mode errors.
+  }
+}
+
 export function readHiddenVoiceSet(): Set<string> {
   try {
     return new Set(JSON.parse(localStorage.getItem(LS_VOICE_HIDDEN) || '[]') || []);
   } catch {
     return new Set();
+  }
+}
+
+export function writeHiddenVoiceSet(hidden: Set<string>): void {
+  try {
+    localStorage.setItem(LS_VOICE_HIDDEN, JSON.stringify(Array.from(hidden)));
+  } catch {
+    // Ignore storage quota or private-mode errors.
   }
 }
 

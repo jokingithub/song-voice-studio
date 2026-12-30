@@ -42,7 +42,7 @@ input.source_audio
 
 输入是分离后的人声和目标 RVC 模型。输出是变声人声。
 
-当前实现通过 backend/rvc_runner.py 在独立 RVC Python 环境中调用 rvc-python。RVC 音色模型从 models/downloads/rvc 递归扫描，.pth 是必需文件，旁边的 .index 文件会自动关联。基础 Hubert 和 RMVPE 文件由模型管理接口下载到 rvc/base_model。POST /api/v1/projects/{project_id}/conversion 和 /conversion/preview 已经可以根据 engine=rvc 创建整首转换或片段试听任务。
+当前实现通过 [rvc_runner.py](../backend/workers/rvc_runner.py) 在独立 RVC Python 环境中调用 rvc-python。RVC 音色模型从 models/downloads/rvc 递归扫描，.pth 是必需文件，旁边的 .index 文件会自动关联。基础 Hubert 和 RMVPE 文件由模型管理接口下载到 rvc/base_model。POST /api/v1/projects/{project_id}/conversion 和 /conversion/preview 已经可以根据 engine=rvc 创建整首转换或片段试听任务。
 
 需要校验：
 
@@ -56,13 +56,15 @@ input.source_audio
 
 当前运行器支持 rmvpe、crepe、harvest 和 pm，FCPE 仍需单独的推理实现。RVC 依赖通过 backend/requirements-rvc.txt 安装，避免与 Seed-VC 和主 API 环境发生版本冲突。
 
-RVC 实时变声通过 backend/realtime_rvc_worker.py 常驻加载同一套权重。WebSocket /api/v1/realtime/rvc 接收麦克风 float32 分块，worker 保留上下文窗口后逐块调用 RVC pipeline，输出等长音频块。实时页支持 RVC 与 Seed-VC 切换、RVC 音色选择、F0 方法、音高偏移和 Index Rate。
+RVC 实时变声通过 [realtime_rvc_worker.py](../backend/workers/realtime_rvc_worker.py) 常驻加载同一套权重。WebSocket /api/v1/realtime/rvc 接收麦克风 float32 分块，worker 保留上下文窗口后逐块调用 RVC pipeline，输出等长音频块。实时页支持 RVC 与 Seed-VC 切换、RVC 音色选择、F0 方法、音高偏移和 Index Rate。
 
 ## Seed-VC 适配器
 
 输入是分离后的人声和参考音频。输出是变声人声。
 
-当前本地实现通过 backend/seed_vc_runner.py 在 Seed-VC 独立虚拟环境中加载上游 inference.py。API 使用 seedvc-small-wavenet 和 seedvc-base-f0 两个模型 ID，权重与配置从 models/downloads/seed-vc/checkpoints 递归查找。POST /api/v1/projects/{project_id}/reference 保存参考音频，POST /api/v1/projects/{project_id}/conversion 创建后台转换任务。
+离线变声通过 [seed_vc_runner.py](../backend/workers/seed_vc_runner.py) 在 Seed-VC 独立虚拟环境中加载上游 inference.py。API 使用 seedvc-small-wavenet 和 seedvc-base-f0 两个模型 ID，权重与配置从 models/downloads/seed-vc/checkpoints 递归查找。POST /api/v1/projects/{project_id}/reference 保存参考音频，POST /api/v1/projects/{project_id}/conversion 创建后台转换任务。
+
+实时变声通过 [realtime_seed_vc_worker.py](../backend/workers/realtime_seed_vc_worker.py) 处理 `/api/v1/realtime/seedvc` 的音频分块。RVC 与 Seed-VC 复用同一套[实时帧协议](../backend/app/engines/stream.py)。
 
 需要校验：
 
@@ -94,7 +96,7 @@ f0_condition=true 时选择 Base F0 模型，f0_condition=false 时选择 Small 
 
 处理链路是 text + reference audio + prompt text/instruction → CosyVoice3 0.5B → output.tts。
 
-TTS 任务通过 POST /api/v1/projects/{project_id}/tts 创建，任务完成后在 metrics.tts_artifact_id 返回语音产物。推理在独立 Python 子进程中执行，使用 SONG_VOICE_COSYVOICE_PYTHON 指定的 CosyVoice 环境。zero_shot 模式要求参考音频和参考文本，cross_lingual 模式只要求参考音频，instruct 模式要求参考音频和自然语言指令。
+TTS 任务通过 POST /api/v1/projects/{project_id}/tts 创建，任务完成后在 metrics.tts_artifact_id 返回语音产物。[cosyvoice_tts_runner.py](../backend/workers/cosyvoice_tts_runner.py) 在独立 Python 子进程中执行推理，使用 SONG_VOICE_COSYVOICE_PYTHON 指定的 CosyVoice 环境。zero_shot 模式要求参考音频和参考文本，cross_lingual 模式只要求参考音频，instruct 模式要求参考音频和自然语言指令。
 
 CosyVoice3 不负责歌词和旋律到歌声的声学合成。当前项目的歌唱链路仍是音频分离后使用 Seed-VC 进行歌声音色转换。
 

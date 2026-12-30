@@ -32,6 +32,8 @@ runtime/tools/
 runtime/*.log
 runtime/*.sqlite
 runtime/*.sqlite3
+runtime/*.sqlite3-wal
+runtime/*.sqlite3-shm
 runtime/*.db
 runtime/*.png
 runtime/user_config.json

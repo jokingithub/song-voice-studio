@@ -1,22 +1,55 @@
 import type {
+  AnalysisRequest,
+  ApplyEditRequest,
   Artifact,
   BaseModelFilesResponse,
+  Batch,
+  BatchList,
+  BatchRequest,
   CleanupPreviewsResponse,
+  ComparisonRequest,
   ConversionPreviewRequestPayload,
   ConversionRequestPayload,
+  EditPreviewRequest,
   Job,
+  JobType,
   MixParams,
   MixPresetsResponse,
   ModelItem,
   ModelDownloadJob,
+  Preset,
+  PresetInput,
+  PresetList,
   Project,
   RealtimeCapabilities,
+  RealtimeTuneRequest,
+  RealtimeTuneResult,
+  RealtimeVstListResponse,
   ReferenceVaultItem,
+  RestorationRequest,
   RuntimeInfo,
   RuntimeMode,
   RvcRuntimeStatus,
+  ScriptImportResponse,
+  ScriptLine,
+  ScriptRenderRequest,
+  ScriptState,
+  ScriptSynthesizeRequest,
+  ScriptTranslateRequest,
   SeparationParams,
+  SlicesRequest,
+  SongVersion,
+  SongVersionInput,
+  SongVersionList,
+  StemsRequest,
   StoragePathsResponse,
+  TimelineRenderRequest,
+  TimelineState,
+  TrainingExportRequest,
+  TrainingListenRequest,
+  TrainingPrepareRequest,
+  TrainingRunRequest,
+  TranscriptionRequest,
   TtsCapabilities,
   TtsRequestPayload,
 } from '@/types/api';
@@ -291,6 +324,19 @@ export class StudioApiClient {
   }
 
   async listReferenceVault(limitProjects = 25): Promise<ReferenceVaultItem[]> {
+    const res = await fetch(`${this.baseUrl}/api/v1/references?limit_projects=${limitProjects}`, {
+      headers: this.headers(),
+    });
+    if (res.ok) {
+      const { items }: { items: ReferenceVaultItem[] } = await res.json();
+      return decorateVaultItems(items.map((item) => ({
+        ...item,
+        download_url: this.artifactDownloadUrl(item.artifact_id),
+      })));
+    }
+    if (res.status !== 404) throw await this.extractError(res, '获取音色库失败');
+
+    // Older remote servers expose references only through each project.
     const { items: projects } = await this.listProjects(1, limitProjects);
     const seen = new Set<string>();
     const results: ReferenceVaultItem[] = [];
@@ -331,6 +377,14 @@ export class StudioApiClient {
       headers: this.headers(),
     });
     if (!res.ok) throw await this.extractError(res, '获取项目列表失败');
+    return res.json();
+  }
+
+  async getProject(projectId: string): Promise<Project> {
+    const res = await fetch(`${this.baseUrl}/api/v1/projects/${projectId}`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw await this.extractError(res, '获取项目失败');
     return res.json();
   }
 
@@ -444,21 +498,9 @@ export class StudioApiClient {
       method: 'POST',
       headers: this.headers({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
+        ...params,
         vocal_artifact_id: vocalArtifactId,
         instrumental_artifact_id: instrumentalArtifactId,
-        preset: params.preset,
-        vocal_gain_db: params.vocal_gain_db,
-        instrumental_gain_db: params.instrumental_gain_db,
-        auto_balance: params.auto_balance,
-        music_ducking: params.music_ducking,
-        ducking_db: params.ducking_db,
-        clarity: params.clarity,
-        naturalness: params.naturalness,
-        fade_in_ms: params.fade_in_ms,
-        fade_out_ms: params.fade_out_ms,
-        auto_loudness: params.auto_loudness,
-        format: params.format,
-        sample_rate: params.sample_rate,
         segment_start_ms: segmentStartMs,
         segment_end_ms: segmentEndMs,
       }),
@@ -477,24 +519,20 @@ export class StudioApiClient {
       method: 'POST',
       headers: this.headers({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
+        ...params,
         vocal_artifact_id: vocalArtifactId,
         instrumental_artifact_id: instrumentalArtifactId,
-        preset: params.preset,
-        vocal_gain_db: params.vocal_gain_db,
-        instrumental_gain_db: params.instrumental_gain_db,
-        auto_balance: params.auto_balance,
-        music_ducking: params.music_ducking,
-        ducking_db: params.ducking_db,
-        clarity: params.clarity,
-        naturalness: params.naturalness,
-        fade_in_ms: params.fade_in_ms,
-        fade_out_ms: params.fade_out_ms,
-        auto_loudness: params.auto_loudness,
-        format: params.format,
-        sample_rate: params.sample_rate,
       }),
     });
     if (!res.ok) throw await this.extractError(res, '启动混音导出失败');
+    return res.json();
+  }
+
+  async cancelJob(jobId: string): Promise<Job> {
+    const res = await fetch(this.baseUrl + '/api/v1/jobs/' + encodeURIComponent(jobId) + '/cancel', {
+      method: 'POST', headers: this.headers(),
+    });
+    if (!res.ok) throw await this.extractError(res, '取消任务失败');
     return res.json();
   }
 
@@ -506,13 +544,439 @@ export class StudioApiClient {
     return res.json();
   }
 
-  async listArtifacts(projectId: string): Promise<Artifact[]> {
-    const res = await fetch(`${this.baseUrl}/api/v1/projects/${projectId}/artifacts`, {
+  async listArtifacts(projectId: string, includeHistory = false): Promise<Artifact[]> {
+    const query = includeHistory ? '?include_history=true' : '';
+    const res = await fetch(`${this.baseUrl}/api/v1/projects/${projectId}/artifacts${query}`, {
       headers: this.headers(),
     });
     if (!res.ok) throw await this.extractError(res, '获取项目产物失败');
     const data = await res.json();
     return data.items ?? [];
+  }
+
+  // ---- SongWorkflows: Comparisons, Presets, Versions, Local Edits, Batches ----
+
+  async startComparison(projectId: string, payload: ComparisonRequest): Promise<Job> {
+    const res = await fetch(`${this.baseUrl}/api/v1/projects/${projectId}/comparisons`, {
+      method: 'POST',
+      headers: this.headers({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw await this.extractError(res, '启动多音色对比试听失败');
+    return res.json();
+  }
+
+  async listPresets(): Promise<PresetList> {
+    const res = await fetch(`${this.baseUrl}/api/v1/presets`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw await this.extractError(res, '获取全局预设列表失败');
+    return res.json();
+  }
+
+  async createPreset(payload: PresetInput): Promise<Preset> {
+    const res = await fetch(`${this.baseUrl}/api/v1/presets`, {
+      method: 'POST',
+      headers: this.headers({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw await this.extractError(res, '保存全局预设失败');
+    return res.json();
+  }
+
+  async deletePreset(presetId: string): Promise<void> {
+    const res = await fetch(`${this.baseUrl}/api/v1/presets/${encodeURIComponent(presetId)}`, {
+      method: 'DELETE',
+      headers: this.headers(),
+    });
+    if (!res.ok) throw await this.extractError(res, '删除全局预设失败');
+  }
+
+  async listSongVersions(projectId: string): Promise<SongVersionList> {
+    const res = await fetch(`${this.baseUrl}/api/v1/projects/${projectId}/versions`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw await this.extractError(res, '获取项目版本列表失败');
+    return res.json();
+  }
+
+  async saveSongVersion(projectId: string, payload: SongVersionInput): Promise<SongVersion> {
+    const res = await fetch(`${this.baseUrl}/api/v1/projects/${projectId}/versions`, {
+      method: 'POST',
+      headers: this.headers({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw await this.extractError(res, '保存项目版本失败');
+    return res.json();
+  }
+
+  async restoreSongVersion(projectId: string, versionId: string): Promise<SongVersion> {
+    const res = await fetch(
+      `${this.baseUrl}/api/v1/projects/${projectId}/versions/${encodeURIComponent(versionId)}/restore`,
+      {
+        method: 'POST',
+        headers: this.headers(),
+      },
+    );
+    if (!res.ok) throw await this.extractError(res, '恢复项目版本失败');
+    return res.json();
+  }
+
+  async startEditPreview(projectId: string, payload: EditPreviewRequest): Promise<Job> {
+    const res = await fetch(`${this.baseUrl}/api/v1/projects/${projectId}/edits/preview`, {
+      method: 'POST',
+      headers: this.headers({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw await this.extractError(res, '启动局部重做试听失败');
+    return res.json();
+  }
+
+  async applyLocalEdit(projectId: string, jobId: string, payload: ApplyEditRequest = {}): Promise<SongVersion> {
+    const res = await fetch(
+      `${this.baseUrl}/api/v1/projects/${projectId}/edits/${encodeURIComponent(jobId)}/apply`,
+      {
+        method: 'POST',
+        headers: this.headers({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload),
+      },
+    );
+    if (!res.ok) throw await this.extractError(res, '应用局部重做失败');
+    return res.json();
+  }
+
+  async listBatches(): Promise<BatchList> {
+    const res = await fetch(`${this.baseUrl}/api/v1/batches`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw await this.extractError(res, '获取批量任务列表失败');
+    return res.json();
+  }
+
+  async createBatch(payload: BatchRequest): Promise<Batch> {
+    const res = await fetch(`${this.baseUrl}/api/v1/batches`, {
+      method: 'POST',
+      headers: this.headers({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw await this.extractError(res, '提交批量处理任务失败');
+    return res.json();
+  }
+
+  async getBatch(batchId: string): Promise<Batch> {
+    const res = await fetch(`${this.baseUrl}/api/v1/batches/${encodeURIComponent(batchId)}`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw await this.extractError(res, '查询批量任务状态失败');
+    return res.json();
+  }
+
+  async cancelBatch(batchId: string): Promise<Batch> {
+    const res = await fetch(`${this.baseUrl}/api/v1/batches/${encodeURIComponent(batchId)}/cancel`, {
+      method: 'POST',
+      headers: this.headers(),
+    });
+    if (!res.ok) throw await this.extractError(res, '取消批量任务失败');
+    return res.json();
+  }
+
+  async cancelBatchItem(batchId: string, itemId: string): Promise<Batch> {
+    const res = await fetch(
+      `${this.baseUrl}/api/v1/batches/${encodeURIComponent(batchId)}/items/${encodeURIComponent(itemId)}/cancel`,
+      {
+        method: 'POST',
+        headers: this.headers(),
+      },
+    );
+    if (!res.ok) throw await this.extractError(res, '取消单项任务失败');
+    return res.json();
+  }
+
+  async retryBatchItem(batchId: string, itemId: string): Promise<Batch> {
+    const res = await fetch(
+      `${this.baseUrl}/api/v1/batches/${encodeURIComponent(batchId)}/items/${encodeURIComponent(itemId)}/retry`,
+      {
+        method: 'POST',
+        headers: this.headers(),
+      },
+    );
+    if (!res.ok) throw await this.extractError(res, '重试失败项失败');
+    return res.json();
+  }
+
+  // ---- Studio Tools: Jobs, Analysis, Restoration, Stems, Slicing ----
+
+  async listProjectJobs(projectId: string, type?: JobType, limit = 20): Promise<Job[]> {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (type) params.set('type', type);
+    const res = await fetch(
+      `${this.baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/jobs?${params.toString()}`,
+      { headers: this.headers() },
+    );
+    if (!res.ok) throw await this.extractError(res, '获取项目任务记录失败');
+    const data = await res.json();
+    return data.items ?? [];
+  }
+
+  async startAnalysis(projectId: string, payload: AnalysisRequest): Promise<Job> {
+    const res = await fetch(`${this.baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/analysis`, {
+      method: 'POST',
+      headers: this.headers({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw await this.extractError(res, '启动声音分析失败');
+    return res.json();
+  }
+
+  async startRestoration(projectId: string, payload: RestorationRequest): Promise<Job> {
+    const res = await fetch(`${this.baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/restoration`, {
+      method: 'POST',
+      headers: this.headers({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw await this.extractError(res, '启动音频修复失败');
+    return res.json();
+  }
+
+  async startStems(projectId: string, payload: StemsRequest): Promise<Job> {
+    const res = await fetch(`${this.baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/stems`, {
+      method: 'POST',
+      headers: this.headers({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw await this.extractError(res, '启动多轨分轨失败');
+    return res.json();
+  }
+
+  async startSlices(projectId: string, payload: SlicesRequest): Promise<Job> {
+    const res = await fetch(`${this.baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/slices`, {
+      method: 'POST',
+      headers: this.headers({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw await this.extractError(res, '启动自动切片失败');
+    return res.json();
+  }
+
+  // ---- Studio Tools: Timeline, Chorus & Pitch Correction ----
+
+  async getTimeline(projectId: string): Promise<TimelineState> {
+    const res = await fetch(`${this.baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/timeline`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw await this.extractError(res, '读取多轨时间线失败');
+    return res.json();
+  }
+
+  async putTimeline(projectId: string, state: TimelineState): Promise<TimelineState> {
+    const res = await fetch(`${this.baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/timeline`, {
+      method: 'PUT',
+      headers: this.headers({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(state),
+    });
+    if (!res.ok) throw await this.extractError(res, '保存多轨时间线失败');
+    return res.json();
+  }
+
+  async undoTimeline(projectId: string, revision: number): Promise<TimelineState> {
+    const res = await fetch(`${this.baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/timeline/undo`, {
+      method: 'POST',
+      headers: this.headers({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ revision }),
+    });
+    if (!res.ok) throw await this.extractError(res, '撤销时间线失败');
+    return res.json();
+  }
+
+  async renderTimeline(projectId: string, payload: TimelineRenderRequest): Promise<Job> {
+    const res = await fetch(`${this.baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/timeline/render`, {
+      method: 'POST',
+      headers: this.headers({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw await this.extractError(res, '启动时间线渲染失败');
+    return res.json();
+  }
+
+  // ---- Studio Tools: RVC Training ----
+
+  async startTrainingPrepare(projectId: string, payload: TrainingPrepareRequest): Promise<Job> {
+    const res = await fetch(
+      `${this.baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/training/prepare`,
+      {
+        method: 'POST',
+        headers: this.headers({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload),
+      },
+    );
+    if (!res.ok) throw await this.extractError(res, '启动训练素材准备失败');
+    return res.json();
+  }
+
+  async startTrainingRun(projectId: string, payload: TrainingRunRequest): Promise<Job> {
+    const res = await fetch(`${this.baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/training/run`, {
+      method: 'POST',
+      headers: this.headers({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw await this.extractError(res, '启动 RVC 训练失败');
+    return res.json();
+  }
+
+  async startTrainingListen(projectId: string, payload: TrainingListenRequest): Promise<Job> {
+    const res = await fetch(
+      `${this.baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/training/listen`,
+      {
+        method: 'POST',
+        headers: this.headers({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload),
+      },
+    );
+    if (!res.ok) throw await this.extractError(res, '启动检查点试听失败');
+    return res.json();
+  }
+
+  async startTrainingExport(projectId: string, payload: TrainingExportRequest): Promise<Job> {
+    const res = await fetch(
+      `${this.baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/training/export`,
+      {
+        method: 'POST',
+        headers: this.headers({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload),
+      },
+    );
+    if (!res.ok) throw await this.extractError(res, '启动音色模型导出入库失败');
+    return res.json();
+  }
+
+  // ---- Studio Tools: Transcription, Script & Video ----
+
+  async startTranscription(projectId: string, payload: TranscriptionRequest): Promise<Job> {
+    const res = await fetch(
+      `${this.baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/transcription`,
+      {
+        method: 'POST',
+        headers: this.headers({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload),
+      },
+    );
+    if (!res.ok) throw await this.extractError(res, '启动本地语音转写失败');
+    return res.json();
+  }
+
+  async getScript(projectId: string): Promise<ScriptState> {
+    const res = await fetch(`${this.baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/script`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw await this.extractError(res, '读取配音台本失败');
+    return res.json();
+  }
+
+  async putScript(projectId: string, state: ScriptState): Promise<ScriptState> {
+    const res = await fetch(`${this.baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/script`, {
+      method: 'PUT',
+      headers: this.headers({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(state),
+    });
+    if (!res.ok) throw await this.extractError(res, '保存配音台本失败');
+    return res.json();
+  }
+
+  async importScript(projectId: string, text: string): Promise<ScriptImportResponse> {
+    const res = await fetch(
+      `${this.baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/script/import`,
+      {
+        method: 'POST',
+        headers: this.headers({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ text }),
+      },
+    );
+    if (!res.ok) throw await this.extractError(res, '解析导入台本/字幕失败');
+    return res.json();
+  }
+
+  async exportSubtitlesSrt(projectId: string, lines: ScriptLine[]): Promise<Blob> {
+    const res = await fetch(
+      `${this.baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/script/subtitles`,
+      {
+        method: 'POST',
+        headers: this.headers({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ lines }),
+      },
+    );
+    if (!res.ok) throw await this.extractError(res, '导出 SRT 字幕失败');
+    return res.blob();
+  }
+
+  async startScriptTranslate(projectId: string, payload: ScriptTranslateRequest): Promise<Job> {
+    const res = await fetch(
+      `${this.baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/script/translate`,
+      {
+        method: 'POST',
+        headers: this.headers({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload),
+      },
+    );
+    if (!res.ok) throw await this.extractError(res, '启动台词翻译/润色失败');
+    return res.json();
+  }
+
+  async startScriptSynthesize(projectId: string, payload: ScriptSynthesizeRequest): Promise<Job> {
+    const res = await fetch(
+      `${this.baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/script/synthesize`,
+      {
+        method: 'POST',
+        headers: this.headers({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload),
+      },
+    );
+    if (!res.ok) throw await this.extractError(res, '启动逐句配音合成失败');
+    return res.json();
+  }
+
+  async uploadVideo(projectId: string, file: File): Promise<Job> {
+    const form = new FormData();
+    form.append('file', file);
+    const res = await fetch(`${this.baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/video`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: form,
+    });
+    if (!res.ok) throw await this.extractError(res, '上传视频并分离音轨失败');
+    return res.json();
+  }
+
+  async startScriptRender(projectId: string, payload: ScriptRenderRequest): Promise<Job> {
+    const res = await fetch(
+      `${this.baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/script/render`,
+      {
+        method: 'POST',
+        headers: this.headers({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload),
+      },
+    );
+    if (!res.ok) throw await this.extractError(res, '启动成片合成渲染失败');
+    return res.json();
+  }
+
+  // ---- Realtime Extensions ----
+
+  async getRealtimeVstPlugins(): Promise<RealtimeVstListResponse> {
+    const res = await fetch(`${this.baseUrl}/api/v1/realtime/vst`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw await this.extractError(res, '获取 VST3 插件列表失败');
+    return res.json();
+  }
+
+  async tuneRealtime(payload: RealtimeTuneRequest): Promise<RealtimeTuneResult> {
+    const res = await fetch(`${this.baseUrl}/api/v1/realtime/tune`, {
+      method: 'POST',
+      headers: this.headers({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw await this.extractError(res, '获取实时调优推荐失败');
+    return res.json();
   }
 
   async getStoragePaths(): Promise<StoragePathsResponse> {
@@ -545,8 +1009,9 @@ export class StudioApiClient {
     return res.json();
   }
 
-  artifactDownloadUrl(artifactId: string): string {
-    return `${this.baseUrl}/api/v1/artifacts/${artifactId}/download`;
+  artifactDownloadUrl(artifactId: string, pitchShift = 0): string {
+    const query = pitchShift ? '?pitch_shift=' + pitchShift : '';
+    return `${this.baseUrl}/api/v1/artifacts/${artifactId}/download` + query;
   }
 
   websocketUrl(path: string): string {

@@ -9,7 +9,7 @@
     "project_id": { "type": "string", "minLength": 1 },
     "type": {
       "type": "string",
-      "enum": ["separation", "voice_conversion", "tts", "alignment", "mixing", "export"]
+      "enum": ["separation", "voice_conversion", "tts", "alignment", "mixing", "export", "analysis", "restoration", "stems", "slicing", "timeline", "training", "transcription", "dubbing", "video"]
     },
     "status": {
       "type": "string",
@@ -17,7 +17,7 @@
     },
     "stage": {
       "type": "string",
-      "enum": ["validating", "separating", "converting", "synthesizing", "aligning", "mixing", "exporting"]
+      "enum": ["validating", "separating", "converting", "synthesizing", "aligning", "mixing", "exporting", "analyzing", "restoring", "slicing", "rendering", "training", "transcribing"]
     },
     "engine": { "type": ["string", "null"] },
     "progress": { "type": "integer", "minimum": 0, "maximum": 100 },
