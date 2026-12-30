@@ -2,9 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { studioApi } from '@/api/client';
 import type { Artifact, Project, ProjectMode } from '@/types/api';
 
-export function useStudioProjectSelector(defaultCreateMode: ProjectMode = 'song_conversion') {
+export function useStudioProjectSelector(
+  defaultCreateMode: ProjectMode = 'song_conversion',
+  fixedProjectId?: string,
+) {
   const [projects, setProjects] = useState<Project[]>([]);
-  const [selectedProjectId, setSelectedProjectId] = useState<string>('');
+  const [selectedProjectId, setSelectedProjectId] = useState<string>(fixedProjectId ?? '');
+  const [fixedProject, setFixedProject] = useState<Project | null>(null);
   const [artifacts, setArtifacts] = useState<Artifact[]>([]);
   const [loadingProjects, setLoadingProjects] = useState(true);
   const [loadingArtifacts, setLoadingArtifacts] = useState(false);
@@ -19,24 +23,46 @@ export function useStudioProjectSelector(defaultCreateMode: ProjectMode = 'song_
     };
   }, []);
 
-  const loadProjects = useCallback(async (preferredId?: string) => {
-    setLoadingProjects(true);
-    try {
-      const res = await studioApi.listProjects(1, 80);
-      if (!mountedRef.current) return;
-      const list = res.items ?? [];
-      setProjects(list);
-      setSelectedProjectId((cur) => {
-        if (preferredId && list.some((p) => p.id === preferredId)) return preferredId;
-        if (cur && list.some((p) => p.id === cur)) return cur;
-        return list[0]?.id ?? '';
-      });
-    } catch {
-      if (mountedRef.current) setProjects([]);
-    } finally {
-      if (mountedRef.current) setLoadingProjects(false);
+  // Sync selectedProjectId immediately when fixedProjectId route param changes
+  useEffect(() => {
+    if (fixedProjectId !== undefined) {
+      setSelectedProjectId(fixedProjectId);
     }
-  }, []);
+  }, [fixedProjectId]);
+
+  const loadProjects = useCallback(
+    async (preferredId?: string) => {
+      setLoadingProjects(true);
+      try {
+        if (fixedProjectId) {
+          const single = await studioApi.getProject(fixedProjectId);
+          if (!mountedRef.current) return;
+          setFixedProject(single);
+          setProjects([single]);
+          setSelectedProjectId(single.id);
+          return;
+        }
+        const res = await studioApi.listProjects(1, 80);
+        if (!mountedRef.current) return;
+        const list = res.items ?? [];
+        setProjects(list);
+        setSelectedProjectId((cur) => {
+          if (preferredId && list.some((p) => p.id === preferredId)) return preferredId;
+          if (cur && list.some((p) => p.id === cur)) return cur;
+          const preferredModeMatch = list.find((p) => p.mode === defaultCreateMode);
+          return preferredModeMatch?.id ?? list[0]?.id ?? '';
+        });
+      } catch {
+        if (mountedRef.current) {
+          setProjects([]);
+          setFixedProject(null);
+        }
+      } finally {
+        if (mountedRef.current) setLoadingProjects(false);
+      }
+    },
+    [defaultCreateMode, fixedProjectId],
+  );
 
   const loadArtifacts = useCallback(async (projectId: string) => {
     const seq = ++reqSeqRef.current;
@@ -63,8 +89,15 @@ export function useStudioProjectSelector(defaultCreateMode: ProjectMode = 'song_
   }, []);
 
   useEffect(() => {
+    if (fixedProjectId === '') {
+      setFixedProject(null);
+      setProjects([]);
+      setArtifacts([]);
+      setLoadingProjects(false);
+      return;
+    }
     void loadProjects();
-  }, [loadProjects]);
+  }, [fixedProjectId, loadProjects]);
 
   useEffect(() => {
     void loadArtifacts(selectedProjectId);
@@ -99,7 +132,10 @@ export function useStudioProjectSelector(defaultCreateMode: ProjectMode = 'song_
     [createProject, defaultCreateMode, loadArtifacts, selectedProjectId],
   );
 
-  const selectedProject = projects.find((p) => p.id === selectedProjectId) ?? null;
+  const selectedProject =
+    (fixedProjectId && fixedProject?.id === fixedProjectId ? fixedProject : null) ??
+    projects.find((p) => p.id === selectedProjectId) ??
+    null;
 
   return {
     projects,

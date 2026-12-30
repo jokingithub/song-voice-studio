@@ -114,6 +114,29 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({
         </div>
       </div>
 
+      {!result && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 12 }}>
+          <div className="studio-panel" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ fontSize: 13, fontWeight: 600 }}>F0 基频曲线与常用音域</div>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+              每 10ms 估算一次基频轨迹，自动统计最低/最高音高、P10–P90 常用音域与有效人声占比。
+            </div>
+          </div>
+          <div className="studio-panel" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ fontSize: 13, fontWeight: 600 }}>频谱分布、声谱图与响度指标</div>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+              展示平均频谱与声谱图热力分布，并计算 BS.1770 LUFS 响度、峰值、动态范围、底噪与信噪比。
+            </div>
+          </div>
+          <div className="studio-panel" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ fontSize: 13, fontWeight: 600 }}>音色相似度与一键参数建议</div>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+              选择对比参考轨可计算音色相似度与综合录音评分，并将推荐移调、Index Rate、Protect 一键带入工作台或时间线。
+            </div>
+          </div>
+        </div>
+      )}
+
       {result && (
         <>
           <div className="kv-grid">

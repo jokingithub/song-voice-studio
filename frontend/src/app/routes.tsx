@@ -74,11 +74,15 @@ export const AppRoutes: React.FC = () => {
         <Route path="/projects/:projectId" element={withSuspense(<ProjectWorkbenchPage />)} />
         <Route path="/batch" element={withSuspense(<BatchPage />)} />
         <Route path="/analysis" element={withSuspense(<AudioLabPage />)} />
+        <Route path="/analysis/:projectId" element={withSuspense(<AudioLabPage />)} />
         <Route path="/timeline" element={withSuspense(<TimelinePage />)} />
+        <Route path="/timeline/:projectId" element={withSuspense(<TimelinePage />)} />
         <Route path="/realtime" element={withSuspense(<RealtimePage />)} />
         <Route path="/dubbing" element={withSuspense(<TextDubbingPage />)} />
         <Route path="/video" element={withSuspense(<VideoDubbingPage />)} />
+        <Route path="/video/:projectId" element={withSuspense(<VideoDubbingPage />)} />
         <Route path="/training" element={withSuspense(<TrainingPage />)} />
+        <Route path="/training/:projectId" element={withSuspense(<TrainingPage />)} />
         <Route path="/history" element={withSuspense(<HistoryPage />)} />
         <Route path="/voices" element={withSuspense(<VoicesPage />)} />
         <Route path="/models" element={withSuspense(<ModelsPage />)} />

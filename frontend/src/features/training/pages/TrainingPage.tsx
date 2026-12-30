@@ -1,10 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import {
+  ArrowLeft,
   CheckSquare,
-  Cpu,
   Download,
-  FolderPlus,
   Headphones,
   PackageCheck,
   Play,
@@ -14,6 +13,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { studioApi } from '@/api/client';
+import { StudioProjectListView } from '@/components/studio/StudioProjectListView';
 import { PollingAbortedError, useJobPoller } from '@/hooks/useJobPoller';
 import { useSingleAudioPlayer } from '@/hooks/useSingleAudioPlayer';
 import { useStudioProjectSelector } from '@/hooks/useStudioProjectSelector';
@@ -28,7 +28,7 @@ import type {
 } from '@/types/api';
 import { LossCurveCanvas } from '../components/LossCurveCanvas';
 
-const CHECKPOINT_ESTIMATE_GB = 1.3;
+const CHECKPOINT_ESTIMATE_GB = 1.35;
 
 function formatDurationMs(ms: number | null | undefined): string {
   if (ms == null || !Number.isFinite(ms)) return '--';
@@ -77,20 +77,18 @@ function isActiveJobStatus(status: Job['status']): boolean {
   return status === 'queued' || status === 'running';
 }
 
-export const TrainingPage: React.FC = () => {
+const TrainingWorkspace: React.FC<{ projectId: string }> = ({ projectId }) => {
   const navigate = useNavigate();
   const { refreshModels } = useModelStore();
-  const proj = useStudioProjectSelector('song_conversion');
+  const proj = useStudioProjectSelector('song_conversion', projectId);
   const player = useSingleAudioPlayer();
   const poller = useJobPoller();
 
-  const activeProjectIdRef = useRef(proj.selectedProjectId);
-  activeProjectIdRef.current = proj.selectedProjectId;
+  const activeProjectIdRef = useRef(projectId);
+  activeProjectIdRef.current = projectId;
   const pollJobRef = useRef(poller.pollJob);
   pollJobRef.current = poller.pollJob;
 
-  const [newProjectName, setNewProjectName] = useState('');
-  const [creatingProject, setCreatingProject] = useState(false);
   const [uploadingFiles, setUploadingFiles] = useState(false);
 
   // Stage 1: Prepare
@@ -236,10 +234,12 @@ export const TrainingPage: React.FC = () => {
           setSelectedClipIds([]);
         }
 
-        // Prioritize active queued/running job, otherwise latest run job with run metrics
+        // Prioritize active queued/running job by engine (queued jobs start in stage 'validating')
         const activeJob = jobs.find((j) => isActiveJobStatus(j.status));
+        const isJobTrainingRun = (j: Job) =>
+          j.engine === 'rvc-training' || j.stage === 'training' || isRunMetrics(j.metrics);
         const latestRun =
-          (activeJob && (activeJob.stage === 'training' || isRunMetrics(activeJob.metrics)) ? activeJob : null) ??
+          (activeJob && isJobTrainingRun(activeJob) ? activeJob : null) ??
           jobs.find((j) => isRunMetrics(j.metrics)) ??
           null;
 
@@ -257,16 +257,29 @@ export const TrainingPage: React.FC = () => {
 
         // Resume polling if an active job is running on page re-entry / project switch
         if (resumeActivePolling && activeJob) {
-          const isTrainJob = activeJob.stage === 'training' || isRunMetrics(activeJob.metrics);
-          const actionKey = isTrainJob ? 'train' : 'prepare';
+          const isTrainJob = isJobTrainingRun(activeJob);
+          const actionKey =
+            activeJob.engine === 'rvc-listen'
+              ? 'listen'
+              : activeJob.engine === 'rvc-export'
+                ? 'export'
+                : isTrainJob
+                  ? 'train'
+                  : 'prepare';
+          const actionLabel =
+            actionKey === 'train'
+              ? 'RVC 训练'
+              : actionKey === 'listen'
+                ? '检查点试听'
+                : actionKey === 'export'
+                  ? '模型导出入库'
+                  : '素材准备';
           setBusyAction(actionKey);
-          setStatusMessage(
-            activeJob.message || (isTrainJob ? '已恢复正在进行的 RVC 训练监控…' : '已恢复正在进行的训练任务…'),
-          );
+          setStatusMessage(activeJob.message || `已恢复正在进行的${actionLabel}监控…`);
           try {
             const done = await pollJobRef.current(activeJob.id, {
               intervalMs: 1000,
-              label: isTrainJob ? 'RVC 训练' : '训练任务',
+              label: actionLabel,
               resolveOnCancel: true,
               onUpdate: (j) => {
                 if (activeProjectIdRef.current !== projectId) return;
@@ -281,7 +294,7 @@ export const TrainingPage: React.FC = () => {
                     }
                   }
                 }
-                setStatusMessage(j.message || `任务进行中 (${Math.round(j.progress)}%)…`);
+                setStatusMessage(j.message || `${actionLabel}进行中 (${Math.round(j.progress)}%)…`);
               },
             });
             if (activeProjectIdRef.current !== projectId) return;
@@ -292,6 +305,11 @@ export const TrainingPage: React.FC = () => {
               setPrepareJobId(done.id);
               setPreparedClips(clips);
               setSelectedClipIds(clips.filter((c) => c.score >= 50).map((c) => c.artifact_id));
+            } else if (isListenMetrics(done.metrics)) {
+              setListenResult(done.metrics);
+            } else if (isExportMetrics(done.metrics)) {
+              setExportResult(done.metrics);
+              await refreshModels();
             }
             await proj.loadArtifacts(projectId);
             await loadProjectTrainingHistory(projectId, false);
@@ -369,18 +387,12 @@ export const TrainingPage: React.FC = () => {
     return [];
   }, [resumeJobId, runHistoryEntries, trainingJobId, trainingMetrics]);
 
-  const handleCreateProject = async () => {
-    setCreatingProject(true);
-    setErrorMessage('');
-    try {
-      await proj.createProject(newProjectName.trim() || `RVC 训练工程 ${new Date().toLocaleTimeString()}`, 'song_conversion');
-      setNewProjectName('');
-    } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : '创建训练工程失败');
-    } finally {
-      setCreatingProject(false);
+  // Initialize default export voice name once project metadata loads
+  useEffect(() => {
+    if (proj.selectedProject?.name) {
+      setExportName((cur) => cur || `${proj.selectedProject?.name} RVC 音色`);
     }
-  };
+  }, [proj.selectedProject?.name]);
 
   const handleMultiUpload = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -637,49 +649,47 @@ export const TrainingPage: React.FC = () => {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-      {/* Top Toolbar */}
-      <div className="sub-toolbar" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
-            <Cpu size={16} color="var(--accent-amber)" /> RVC 音色训练中心
-          </span>
-          <select
-            className="field-select"
-            style={{ minWidth: 220 }}
-            value={proj.selectedProjectId}
-            onChange={(e) => proj.setSelectedProjectId(e.target.value)}
-            disabled={proj.loadingProjects || busyAction !== null}
-          >
-            {proj.projects.length === 0 ? (
-              <option value="">暂无工程（请新建或上传素材）</option>
-            ) : (
-              proj.projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))
-            )}
-          </select>
-          <input
-            className="field-input"
-            style={{ width: 160 }}
-            placeholder="新建训练工程名称"
-            value={newProjectName}
-            onChange={(e) => setNewProjectName(e.target.value)}
-          />
+      {/* Clean Single-Line 40px Sub-Toolbar (scoped to current project) */}
+      <div className="sub-toolbar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
           <button
             type="button"
             className="btn btn-ghost"
-            disabled={creatingProject || busyAction !== null}
-            onClick={() => void handleCreateProject()}
+            style={{ height: 26, padding: '0 8px', fontSize: 12, color: 'var(--text-primary)' }}
+            disabled={busyAction !== null}
+            onClick={() => navigate('/training')}
           >
-            <FolderPlus size={14} /> 新建工程
+            <ArrowLeft size={13} /> 工程列表
           </button>
+          <span style={{ width: 1, height: 14, background: 'var(--border-medium)', flexShrink: 0 }} />
+          <span
+            style={{
+              fontSize: 13,
+              fontWeight: 600,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+              maxWidth: '34vw',
+            }}
+            title={proj.selectedProject?.name ?? projectId}
+          >
+            {proj.selectedProject?.name ?? '加载工程中…'}
+          </span>
+          <span className="chip mono">
+            {trainingStatus ? `状态：${trainingStatus}` : '就绪'}
+            {availableCheckpoints.length > 0 ? ` · ${availableCheckpoints.length} 断点` : ''}
+          </span>
+          <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+            {audioArtifacts.length} 段素材 · {preparedClips.length} 切片
+          </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <label className="btn btn-primary" style={{ cursor: uploadingFiles ? 'wait' : 'pointer' }}>
-            <Upload size={14} /> {uploadingFiles ? '正在上传…' : '导入多段干声素材'}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+          <label
+            className="btn btn-primary"
+            style={{ height: 27, fontSize: 12, cursor: uploadingFiles ? 'wait' : 'pointer' }}
+          >
+            <Upload size={13} /> {uploadingFiles ? '正在上传…' : '导入多段干声素材'}
             <input
               type="file"
               accept="audio/*"
@@ -694,20 +704,21 @@ export const TrainingPage: React.FC = () => {
           </label>
           <button
             type="button"
-            className="btn btn-ghost"
+            className="btn"
+            style={{ height: 27, fontSize: 12 }}
             disabled={busyAction !== null}
             onClick={() => {
-              void proj.loadArtifacts(proj.selectedProjectId);
-              void loadProjectTrainingHistory(proj.selectedProjectId, true);
+              void proj.loadArtifacts(projectId);
+              void loadProjectTrainingHistory(projectId, true);
             }}
           >
-            <RefreshCw size={14} /> 刷新
+            <RefreshCw size={13} /> 刷新
           </button>
         </div>
       </div>
 
       <div className="scroll-page">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 1260, margin: '0 auto' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 1400, width: '100%', margin: '0 auto' }}>
           {errorMessage && (
             <div
               className="studio-panel"
@@ -735,7 +746,7 @@ export const TrainingPage: React.FC = () => {
           )}
 
           {/* Stage 1: Import & Dataset Preparation */}
-          <div className="studio-panel" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div className="studio-panel" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
               <div>
                 <div style={{ fontWeight: 600, fontSize: 14 }}>1. 训练素材导入与质量筛选</div>
@@ -743,50 +754,60 @@ export const TrainingPage: React.FC = () => {
                   勾选项目内的多段干声录音，执行自动降噪、静音切分与质量评分筛选。
                 </div>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12 }}>
-                  <input type="checkbox" checked={denoise} onChange={(e) => setDenoise(e.target.checked)} />
-                  自动降噪
-                </label>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12 }}>
-                  <input type="checkbox" checked={dereverb} onChange={(e) => setDereverb(e.target.checked)} />
-                  去混响
-                </label>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12 }}>
-                  静音切分(ms)
-                  <input
-                    type="number"
-                    className="field-input"
-                    style={{ width: 76 }}
-                    value={minSilenceMs}
-                    min={100}
-                    max={2000}
-                    step={50}
-                    onChange={(e) => setMinSilenceMs(Number(e.target.value) || 300)}
-                  />
-                </label>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12 }}>
-                  最长切片(ms)
-                  <input
-                    type="number"
-                    className="field-input"
-                    style={{ width: 84 }}
-                    value={maxClipMs}
-                    min={2000}
-                    max={30000}
-                    step={500}
-                    onChange={(e) => setMaxClipMs(Number(e.target.value) || 10000)}
-                  />
-                </label>
-                <button
-                  type="button"
-                  className="btn btn-accent"
-                  disabled={busyAction !== null || selectedRawIds.length === 0}
-                  onClick={() => void handlePrepareDataset()}
-                >
-                  <CheckSquare size={14} /> 准备并评估素材 ({selectedRawIds.length})
-                </button>
-              </div>
+              <button
+                type="button"
+                className="btn btn-accent"
+                disabled={busyAction !== null || selectedRawIds.length === 0}
+                onClick={() => void handlePrepareDataset()}
+              >
+                <CheckSquare size={14} /> 准备并评估素材 ({selectedRawIds.length})
+              </button>
+            </div>
+
+            <div
+              className="studio-well"
+              style={{
+                padding: '9px 12px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 18,
+                flexWrap: 'wrap',
+              }}
+            >
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 12, cursor: 'pointer' }}>
+                <input type="checkbox" checked={denoise} onChange={(e) => setDenoise(e.target.checked)} />
+                自动降噪
+              </label>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 12, cursor: 'pointer' }}>
+                <input type="checkbox" checked={dereverb} onChange={(e) => setDereverb(e.target.checked)} />
+                去混响
+              </label>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 12, color: 'var(--text-secondary)' }}>
+                静音切分 (ms)
+                <input
+                  type="number"
+                  className="field-input mono"
+                  style={{ width: 82, height: 26, fontSize: 12 }}
+                  value={minSilenceMs}
+                  min={0}
+                  max={10000}
+                  step={50}
+                  onChange={(e) => setMinSilenceMs(Math.max(0, Number(e.target.value) || 300))}
+                />
+              </label>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 12, color: 'var(--text-secondary)' }}>
+                最长切片 (ms)
+                <input
+                  type="number"
+                  className="field-input mono"
+                  style={{ width: 92, height: 26, fontSize: 12 }}
+                  value={maxClipMs}
+                  min={350}
+                  max={30000}
+                  step={500}
+                  onChange={(e) => setMaxClipMs(Math.max(350, Number(e.target.value) || 10000))}
+                />
+              </label>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.3fr)', gap: 14 }}>
@@ -797,7 +818,7 @@ export const TrainingPage: React.FC = () => {
                   <div style={{ display: 'flex', gap: 6 }}>
                     <button
                       type="button"
-                      className="btn btn-ghost"
+                      className="btn"
                       style={{ height: 24, padding: '0 8px', fontSize: 11 }}
                       onClick={() => setSelectedRawIds(audioArtifacts.map((a) => a.id))}
                     >
@@ -805,7 +826,7 @@ export const TrainingPage: React.FC = () => {
                     </button>
                     <button
                       type="button"
-                      className="btn btn-ghost"
+                      className="btn"
                       style={{ height: 24, padding: '0 8px', fontSize: 11 }}
                       onClick={() => setSelectedRawIds([])}
                     >
@@ -872,7 +893,7 @@ export const TrainingPage: React.FC = () => {
                     <div style={{ display: 'flex', gap: 6 }}>
                       <button
                         type="button"
-                        className="btn btn-ghost"
+                        className="btn"
                         style={{ height: 24, padding: '0 8px', fontSize: 11 }}
                         onClick={() => setSelectedClipIds(preparedClips.map((c) => c.artifact_id))}
                       >
@@ -880,7 +901,7 @@ export const TrainingPage: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        className="btn btn-ghost"
+                        className="btn"
                         style={{ height: 24, padding: '0 8px', fontSize: 11 }}
                         onClick={() => setSelectedClipIds(preparedClips.filter((c) => c.score >= 60).map((c) => c.artifact_id))}
                       >
@@ -990,7 +1011,7 @@ export const TrainingPage: React.FC = () => {
                     type="number"
                     className="field-input"
                     min={1}
-                    max={500}
+                    max={20000}
                     value={epochs}
                     disabled={busyAction === 'train'}
                     onChange={(e) => setEpochs(Math.max(1, Number(e.target.value) || 10))}
@@ -1014,7 +1035,7 @@ export const TrainingPage: React.FC = () => {
                     type="number"
                     className="field-input"
                     min={1}
-                    max={100}
+                    max={20000}
                     value={saveEvery}
                     disabled={busyAction === 'train'}
                     onChange={(e) => setSaveEvery(Math.max(1, Number(e.target.value) || 1))}
@@ -1102,57 +1123,64 @@ export const TrainingPage: React.FC = () => {
               <LossCurveCanvas losses={trainingMetrics?.losses ?? []} />
 
               {/* Resume from checkpoint */}
-              <div className="studio-well" style={{ padding: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <span style={{ fontSize: 12, fontWeight: 600 }}>检查点续训：</span>
-                  <select
-                    className="field-select"
-                    style={{ minWidth: 165 }}
-                    value={resumeJobId}
-                    disabled={busyAction === 'train'}
-                    onChange={(e) => {
-                      const nextId = e.target.value;
-                      setResumeJobId(nextId);
-                      const entry = runHistoryEntries.find((item) => item.job.id === nextId);
-                      const ckpts = entry ? entry.metrics.checkpoints : [];
-                      const nextCkpt = ckpts.length > 0 ? ckpts[ckpts.length - 1] : '';
-                      setResumeEpoch(nextCkpt);
-                      if (entry) {
-                        restoreResumeSourceFromMetrics(entry.metrics, historyJobs, nextCkpt);
-                      }
-                    }}
-                  >
-                    <option value="">选择历史训练任务</option>
-                    {runHistoryEntries.map(({ job: j, metrics: m }) => (
-                      <option key={j.id} value={j.id}>
-                        #{j.id.slice(0, 8)} · {j.status} ({m.checkpoints.length} 个断点，约 {(m.checkpoints.length * CHECKPOINT_ESTIMATE_GB).toFixed(1)} GB)
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    className="field-select"
-                    style={{ minWidth: 120 }}
-                    value={resumeEpoch}
-                    disabled={busyAction === 'train' || resumeCandidateCheckpoints.length === 0}
-                    onChange={(e) => {
-                      const nextEp = e.target.value ? Number(e.target.value) : '';
-                      setResumeEpoch(nextEp);
-                      if (selectedResumeEntry && typeof nextEp === 'number') {
-                        restoreResumeSourceFromMetrics(selectedResumeEntry.metrics, historyJobs, nextEp);
-                      }
-                    }}
-                  >
-                    <option value="">选择 Epoch</option>
-                    {resumeCandidateCheckpoints.map((ep) => (
-                      <option key={ep} value={ep}>
-                        Epoch {ep}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              <div
+                className="studio-well"
+                style={{
+                  padding: 12,
+                  display: 'grid',
+                  gridTemplateColumns: 'auto minmax(0, 1.4fr) minmax(0, 0.85fr) auto',
+                  alignItems: 'center',
+                  gap: 8,
+                }}
+              >
+                <span style={{ fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap' }}>检查点续训</span>
+                <select
+                  className="field-select"
+                  style={{ height: 30, fontSize: 12 }}
+                  value={resumeJobId}
+                  disabled={busyAction === 'train'}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setResumeJobId(nextId);
+                    const entry = runHistoryEntries.find((item) => item.job.id === nextId);
+                    const ckpts = entry ? entry.metrics.checkpoints : [];
+                    const nextCkpt = ckpts.length > 0 ? ckpts[ckpts.length - 1] : '';
+                    setResumeEpoch(nextCkpt);
+                    if (entry) {
+                      restoreResumeSourceFromMetrics(entry.metrics, historyJobs, nextCkpt);
+                    }
+                  }}
+                >
+                  <option value="">选择历史训练任务</option>
+                  {runHistoryEntries.map(({ job: j, metrics: m }) => (
+                    <option key={j.id} value={j.id}>
+                      #{j.id.slice(0, 8)} · {j.status} ({m.checkpoints.length} 断点，约 {(m.checkpoints.length * CHECKPOINT_ESTIMATE_GB).toFixed(1)} GB)
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className="field-select"
+                  style={{ height: 30, fontSize: 12 }}
+                  value={resumeEpoch}
+                  disabled={busyAction === 'train' || resumeCandidateCheckpoints.length === 0}
+                  onChange={(e) => {
+                    const nextEp = e.target.value ? Number(e.target.value) : '';
+                    setResumeEpoch(nextEp);
+                    if (selectedResumeEntry && typeof nextEp === 'number') {
+                      restoreResumeSourceFromMetrics(selectedResumeEntry.metrics, historyJobs, nextEp);
+                    }
+                  }}
+                >
+                  <option value="">选择 Epoch</option>
+                  {resumeCandidateCheckpoints.map((ep) => (
+                    <option key={ep} value={ep}>
+                      Epoch {ep}
+                    </option>
+                  ))}
+                </select>
                 <button
                   type="button"
-                  className="btn btn-ghost"
+                  className="btn"
                   disabled={
                     busyAction !== null ||
                     !resumeJobId ||
@@ -1322,7 +1350,7 @@ export const TrainingPage: React.FC = () => {
                     )}
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                       <a
-                        className="btn btn-ghost"
+                        className="btn"
                         style={{ height: 26, fontSize: 11.5 }}
                         href={studioApi.artifactDownloadUrl(exportResult.pth_artifact_id)}
                         download
@@ -1331,7 +1359,7 @@ export const TrainingPage: React.FC = () => {
                       </a>
                       {exportResult.index_artifact_id && (
                         <a
-                          className="btn btn-ghost"
+                          className="btn"
                           style={{ height: 26, fontSize: 11.5 }}
                           href={studioApi.artifactDownloadUrl(exportResult.index_artifact_id)}
                           download
@@ -1341,7 +1369,7 @@ export const TrainingPage: React.FC = () => {
                       )}
                       <button
                         type="button"
-                        className="btn btn-ghost"
+                        className="btn"
                         style={{ height: 26, fontSize: 11.5 }}
                         onClick={() => navigate('/voices')}
                       >
@@ -1349,7 +1377,7 @@ export const TrainingPage: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        className="btn btn-ghost"
+                        className="btn"
                         style={{ height: 26, fontSize: 11.5 }}
                         onClick={() => navigate('/projects')}
                       >
@@ -1365,4 +1393,26 @@ export const TrainingPage: React.FC = () => {
       </div>
     </div>
   );
+};
+
+export const TrainingPage: React.FC = () => {
+  const { projectId } = useParams<{ projectId?: string }>();
+
+  if (!projectId) {
+    return (
+      <StudioProjectListView
+        title="RVC 音色训练中心"
+        subtitle="点选工程进入素材筛选、RVC 训练监控、断点续训与模型入库"
+        basePath="/training"
+        defaultCreateMode="song_conversion"
+        createPlaceholder="RVC 训练工程"
+        createButtonLabel="新建训练工程"
+        emptyTitle="还没有 RVC 训练工程"
+        emptyDescription="新建训练工程并导入多段干声录音，即可自动清洗切片、监控 Loss 与显存并导出入库专属音色。"
+        preferredModes={['song_conversion']}
+      />
+    );
+  }
+
+  return <TrainingWorkspace key={projectId} projectId={projectId} />;
 };

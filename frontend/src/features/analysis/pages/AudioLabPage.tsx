@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { RefreshCw, Upload } from 'lucide-react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { ArrowLeft, Pause, Play, RefreshCw, Upload } from 'lucide-react';
 import { studioApi } from '@/api/client';
+import { StudioProjectListView } from '@/components/studio/StudioProjectListView';
 import { PollingAbortedError, useJobPoller } from '@/hooks/useJobPoller';
 import { useSingleAudioPlayer } from '@/hooks/useSingleAudioPlayer';
 import { useStudioProjectSelector } from '@/hooks/useStudioProjectSelector';
@@ -28,9 +29,9 @@ import { TranscriptionTab } from '../components/TranscriptionTab';
 
 type LabTab = 'analysis' | 'restoration' | 'stems' | 'transcription';
 
-export const AudioLabPage: React.FC = () => {
+const AudioLabWorkspace: React.FC<{ projectId: string }> = ({ projectId }) => {
   const navigate = useNavigate();
-  const selector = useStudioProjectSelector('song_conversion');
+  const selector = useStudioProjectSelector('song_conversion', projectId);
   const { activeJobId, pollJob, abortPolling, cancelActiveJob } = useJobPoller();
   const player = useSingleAudioPlayer();
 
@@ -179,15 +180,35 @@ export const AudioLabPage: React.FC = () => {
       projectId: selector.selectedProjectId,
       lines: editableSegments,
     });
-    navigate('/video');
+    navigate(`/video/${encodeURIComponent(selector.selectedProjectId)}`);
   };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
       <div className="sub-toolbar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-          <span style={{ fontSize: 13, fontWeight: 600 }}>声音分析与修复实验室</span>
-          <span className="slash-sep">/</span>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            style={{ height: 26, padding: '0 8px', fontSize: 12, color: 'var(--text-primary)' }}
+            onClick={() => navigate('/analysis')}
+          >
+            <ArrowLeft size={13} /> 工程列表
+          </button>
+          <span style={{ width: 1, height: 14, background: 'var(--border-medium)', flexShrink: 0 }} />
+          <span
+            style={{
+              fontSize: 13,
+              fontWeight: 600,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+              maxWidth: '22vw',
+            }}
+            title={selector.selectedProject?.name ?? projectId}
+          >
+            {selector.selectedProject?.name ?? '加载工程中…'}
+          </span>
           <div className="seg">
             {(
               [
@@ -212,41 +233,21 @@ export const AudioLabPage: React.FC = () => {
         <button
           type="button"
           className="btn"
-          style={{ height: 28 }}
-          onClick={() => void selector.loadProjects(selector.selectedProjectId)}
+          style={{ height: 28, flexShrink: 0 }}
+          onClick={() => void selector.loadArtifacts(projectId)}
         >
           <RefreshCw size={13} /> 刷新
         </button>
       </div>
 
-      {/* Shared Project & Input Track Selector Bar */}
+      {/* Input Track Selector Bar (scoped to current project) */}
       <div className="filter-bar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, flexWrap: 'wrap', minWidth: 0 }}>
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-secondary)' }}>
-            所属工程
+            当前分析音轨
             <select
               className="field-select"
-              style={{ width: 220, height: 28, fontSize: 12 }}
-              value={selector.selectedProjectId}
-              onChange={(e) => selector.setSelectedProjectId(e.target.value)}
-            >
-              {selector.projects.length === 0 ? (
-                <option value="">暂无工程（上传音频将自动新建）</option>
-              ) : (
-                selector.projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))
-              )}
-            </select>
-          </label>
-
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-secondary)' }}>
-            分析音轨
-            <select
-              className="field-select"
-              style={{ width: 260, height: 28, fontSize: 12 }}
+              style={{ width: 300, height: 28, fontSize: 12 }}
               value={selectedArtifactId}
               onChange={(e) => setSelectedArtifactId(e.target.value)}
             >
@@ -261,6 +262,17 @@ export const AudioLabPage: React.FC = () => {
               )}
             </select>
           </label>
+
+          <button
+            type="button"
+            className={player.playingId === selectedArtifactId ? 'btn btn-accent' : 'btn'}
+            style={{ height: 28, fontSize: 12 }}
+            disabled={!selectedArtifactId}
+            onClick={() => selectedArtifactId && void player.togglePlayArtifact(selectedArtifactId)}
+          >
+            {player.playingId === selectedArtifactId ? <Pause size={12} /> : <Play size={12} />}
+            {player.playingId === selectedArtifactId ? '暂停试听' : '试听当前音轨'}
+          </button>
 
           <button
             type="button"
@@ -326,7 +338,7 @@ export const AudioLabPage: React.FC = () => {
       )}
 
       <div className="scroll-page">
-        <div style={{ maxWidth: 1240, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ maxWidth: 1400, width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
           {errorMsg && (
             <div
               className="studio-panel"
@@ -364,7 +376,7 @@ export const AudioLabPage: React.FC = () => {
                   artifactId: res.artifact_id,
                   suggestions: res.suggestions,
                 });
-                navigate(`/timeline?projectId=${encodeURIComponent(selector.selectedProjectId)}`);
+                navigate(`/timeline/${encodeURIComponent(selector.selectedProjectId)}`);
               }}
             />
           )}
@@ -457,4 +469,25 @@ export const AudioLabPage: React.FC = () => {
       </div>
     </div>
   );
+};
+
+export const AudioLabPage: React.FC = () => {
+  const { projectId } = useParams<{ projectId?: string }>();
+
+  if (!projectId) {
+    return (
+      <StudioProjectListView
+        title="声音分析与修复实验室"
+        subtitle="点选工程进入声音分析、AI 修复、六分轨与语音转写"
+        basePath="/analysis"
+        defaultCreateMode="song_conversion"
+        createPlaceholder="声音分析工程"
+        createButtonLabel="新建分析工程"
+        emptyTitle="还没有分析与修复工程"
+        emptyDescription="新建工程或打开已有歌曲/配音工程，即可进行 F0 音域分析、AI 音频修复、乐器与和声分轨及本地语音转写。"
+      />
+    );
+  }
+
+  return <AudioLabWorkspace key={projectId} projectId={projectId} />;
 };

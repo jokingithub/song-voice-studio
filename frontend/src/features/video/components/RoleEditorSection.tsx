@@ -88,7 +88,7 @@ export const RoleEditorSection: React.FC<RoleEditorSectionProps> = ({
             仅限本项目 ≤ 30 秒音频{ineligibleProjectCount > 0 ? `（已过滤 ${ineligibleProjectCount} 条超长或无效音频）` : ''}
           </span>
         </div>
-        <button type="button" className="btn btn-ghost" disabled={disabled} onClick={addRole}>
+        <button type="button" className="btn" disabled={disabled} onClick={addRole}>
           <Plus size={13} /> 新增角色
         </button>
       </div>

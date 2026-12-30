@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import {
   AlertTriangle,
+  ArrowLeft,
   Download,
   FileText,
   Film,
-  FolderPlus,
   Languages,
   Play,
   RefreshCw,
@@ -15,6 +16,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { studioApi } from '@/api/client';
+import { StudioProjectListView } from '@/components/studio/StudioProjectListView';
 import { PollingAbortedError, useJobPoller } from '@/hooks/useJobPoller';
 import { useReferenceVault } from '@/hooks/useReferenceVault';
 import { useSingleAudioPlayer } from '@/hooks/useSingleAudioPlayer';
@@ -95,18 +97,16 @@ function ensureRolesForLines(roles: ScriptRole[], lines: ScriptLine[], defaultPr
   return additions.length > 0 ? [...roles, ...additions] : roles;
 }
 
-export const VideoDubbingPage: React.FC = () => {
-  const proj = useStudioProjectSelector('text_dubbing');
+const VideoDubbingWorkspace: React.FC<{ projectId: string }> = ({ projectId }) => {
+  const navigate = useNavigate();
+  const proj = useStudioProjectSelector('text_dubbing', projectId);
   const { items: vaultRefs } = useReferenceVault();
   const player = useSingleAudioPlayer();
   const poller = useJobPoller();
 
-  const activeProjectIdRef = useRef(proj.selectedProjectId);
-  activeProjectIdRef.current = proj.selectedProjectId;
+  const activeProjectIdRef = useRef(projectId);
+  activeProjectIdRef.current = projectId;
   const handoffCheckedRef = useRef(false);
-
-  const [newProjectName, setNewProjectName] = useState('');
-  const [creatingProject, setCreatingProject] = useState(false);
 
   const [script, setScript] = useState<ScriptState>(EMPTY_SCRIPT);
   const scriptRef = useRef<ScriptState>(EMPTY_SCRIPT);
@@ -169,20 +169,18 @@ export const VideoDubbingPage: React.FC = () => {
 
   const defaultPromptId = eligibleProjectArtifacts[0]?.id ?? '';
 
-  // Consume optional transcription handoff from Audio Lab once projects load
+  // Consume optional transcription handoff from Audio Lab for this project
   useEffect(() => {
-    if (handoffCheckedRef.current || proj.loadingProjects) return;
+    if (handoffCheckedRef.current) return;
     handoffCheckedRef.current = true;
     const handoff = consumeScriptLinesHandoff();
     if (!handoff) return;
-    if (handoff.projectId && proj.projects.some((p) => p.id === handoff.projectId)) {
-      proj.setSelectedProjectId(handoff.projectId);
-    }
+    if (handoff.projectId && handoff.projectId !== projectId) return;
     if (handoff.lines.length > 0) {
       setImportPreviewLines(handoff.lines);
       setStatusMessage(`已从声音实验室带入 ${handoff.lines.length} 条转写台词，请在下方确认写入台本。`);
     }
-  }, [proj.loadingProjects, proj.projects]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [projectId]);
 
   const loadProjectScript = useCallback(async (projectId: string) => {
     if (!projectId) {
@@ -312,19 +310,6 @@ export const VideoDubbingPage: React.FC = () => {
       setErrorMessage(err instanceof Error ? err.message : '保存台本失败');
     } finally {
       if (activeProjectIdRef.current === pid) setBusyAction(null);
-    }
-  };
-
-  const handleCreateProject = async () => {
-    setCreatingProject(true);
-    setErrorMessage('');
-    try {
-      await proj.createProject(newProjectName.trim() || `视频配音工程 ${new Date().toLocaleTimeString()}`, 'text_dubbing');
-      setNewProjectName('');
-    } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : '创建配音工程失败');
-    } finally {
-      setCreatingProject(false);
     }
   };
 
@@ -709,79 +694,73 @@ export const VideoDubbingPage: React.FC = () => {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-      {/* Toolbar */}
-      <div className="sub-toolbar" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
-            <Film size={16} color="var(--accent-amber)" /> 台本配音与视频翻译
-          </span>
-          <select
-            className="field-select"
-            style={{ minWidth: 210 }}
-            value={proj.selectedProjectId}
-            disabled={proj.loadingProjects || busyAction !== null}
-            onChange={(e) => proj.setSelectedProjectId(e.target.value)}
-          >
-            {proj.projects.length === 0 ? (
-              <option value="">暂无工程（请新建或上传视频）</option>
-            ) : (
-              proj.projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))
-            )}
-          </select>
-          <input
-            className="field-input"
-            style={{ width: 150 }}
-            placeholder="新建配音工程名"
-            value={newProjectName}
-            onChange={(e) => setNewProjectName(e.target.value)}
-          />
+      {/* Clean Single-Line 40px Sub-Toolbar (scoped to current project) */}
+      <div className="sub-toolbar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
           <button
             type="button"
             className="btn btn-ghost"
-            disabled={creatingProject || busyAction !== null}
-            onClick={() => void handleCreateProject()}
+            style={{ height: 26, padding: '0 8px', fontSize: 12, color: 'var(--text-primary)' }}
+            disabled={busyAction !== null}
+            onClick={() => navigate('/video')}
           >
-            <FolderPlus size={14} /> 新建
+            <ArrowLeft size={13} /> 工程列表
           </button>
-          <span className="mono chip" style={{ fontSize: 11 }}>
+          <span style={{ width: 1, height: 14, background: 'var(--border-medium)', flexShrink: 0 }} />
+          <span
+            style={{
+              fontSize: 13,
+              fontWeight: 600,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+              maxWidth: '34vw',
+            }}
+            title={proj.selectedProject?.name ?? projectId}
+          >
+            {proj.selectedProject?.name ?? '加载工程中…'}
+          </span>
+          <span className="mono chip">
             Rev #{script.revision} {dirty ? '· 未保存' : '· 已同步'}
+          </span>
+          <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+            {script.lines.length} 句 · {script.roles.length} 角色
           </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
           <button
             type="button"
             className="btn btn-primary"
+            style={{ height: 27, fontSize: 12 }}
             disabled={busyAction !== null || !proj.selectedProjectId || loadingScript}
             onClick={() => void handleSaveManual()}
           >
-            <Save size={14} /> 保存台本
+            <Save size={13} /> 保存台本
           </button>
           <button
             type="button"
-            className="btn btn-ghost"
+            className="btn"
+            style={{ height: 27, fontSize: 12 }}
             disabled={busyAction !== null || script.lines.length === 0}
             onClick={() => void handleExportSrt()}
           >
-            <Subtitles size={14} /> 导出 SRT
+            <Subtitles size={13} /> 导出 SRT
           </button>
           <button
             type="button"
-            className="btn btn-ghost"
+            className="btn"
+            style={{ height: 27, fontSize: 12 }}
             disabled={busyAction !== null}
-            onClick={() => void loadProjectScript(proj.selectedProjectId)}
+            onClick={() => void loadProjectScript(projectId)}
           >
-            <RefreshCw size={14} /> 刷新
+            <RefreshCw size={13} /> 刷新
           </button>
         </div>
       </div>
 
       <div className="scroll-page">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 1280, margin: '0 auto' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 1400, width: '100%', margin: '0 auto' }}>
           {errorMessage && (
             <div
               className="studio-panel"
@@ -952,7 +931,7 @@ export const VideoDubbingPage: React.FC = () => {
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600, fontSize: 14 }}>
                   <FileText size={15} color="var(--accent-amber)" /> 台本 / SRT 导入与翻译润色
                 </div>
-                <label className="btn btn-ghost" style={{ height: 28, fontSize: 11.5, cursor: 'pointer' }}>
+                <label className="btn" style={{ height: 28, fontSize: 11.5, cursor: 'pointer' }}>
                   <Upload size={12} /> 读取 .srt / .txt
                   <input
                     type="file"
@@ -970,7 +949,7 @@ export const VideoDubbingPage: React.FC = () => {
 
               <textarea
                 className="field-input"
-                style={{ minHeight: 74, resize: 'vertical', fontSize: 12 }}
+                style={{ minHeight: 74, height: 'auto', padding: '8px 10px', whiteSpace: 'pre-wrap', resize: 'vertical', fontSize: 12 }}
                 placeholder={'支持 SRT 字幕或台本格式，例如：\nA: 欢迎来到声音研究中心。\nB: 今天我们来测试多角色配音。'}
                 value={importText}
                 onChange={(e) => setImportText(e.target.value)}
@@ -979,7 +958,7 @@ export const VideoDubbingPage: React.FC = () => {
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
                 <button
                   type="button"
-                  className="btn btn-ghost"
+                  className="btn"
                   disabled={busyAction !== null || !importText.trim()}
                   onClick={() => void handleParseImport()}
                 >
@@ -1140,44 +1119,56 @@ export const VideoDubbingPage: React.FC = () => {
                   将逐句选定版本按时间轴拼合，自动微调时长对齐并混合原视频背景音轨，导出最终音频、视频与 SRT 字幕。
                 </div>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12 }}>
-                  <input
-                    type="checkbox"
-                    checked={alignDuration}
-                    onChange={(e) => setAlignDuration(e.target.checked)}
-                  />
-                  智能时长对齐
-                </label>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12 }}>
-                  <input
-                    type="checkbox"
-                    checked={includeVideo && Boolean(script.video_artifact_id)}
-                    disabled={!script.video_artifact_id}
-                    onChange={(e) => setIncludeVideo(e.target.checked)}
-                  />
-                  输出合成视频
-                </label>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-                  背景增益 <span className="mono">{backgroundGainDb} dB</span>
-                  <input
-                    type="range"
-                    min={-24}
-                    max={6}
-                    step={1}
-                    value={backgroundGainDb}
-                    onChange={(e) => setBackgroundGainDb(Number(e.target.value))}
-                  />
-                </label>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={busyAction !== null || script.lines.length === 0}
-                  onClick={() => void handleRenderFinal()}
-                >
-                  <Sparkles size={14} /> 渲染成片
-                </button>
-              </div>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busyAction !== null || script.lines.length === 0}
+                onClick={() => void handleRenderFinal()}
+              >
+                <Sparkles size={14} /> 渲染成片
+              </button>
+            </div>
+
+            <div
+              className="studio-well"
+              style={{
+                padding: '10px 14px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 20,
+                flexWrap: 'wrap',
+              }}
+            >
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 12, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={alignDuration}
+                  onChange={(e) => setAlignDuration(e.target.checked)}
+                />
+                智能时长对齐
+              </label>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 12, cursor: script.video_artifact_id ? 'pointer' : 'not-allowed' }}>
+                <input
+                  type="checkbox"
+                  checked={includeVideo && Boolean(script.video_artifact_id)}
+                  disabled={!script.video_artifact_id}
+                  onChange={(e) => setIncludeVideo(e.target.checked)}
+                />
+                输出合成视频
+              </label>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 10, fontSize: 12, flex: 1, minWidth: 220, maxWidth: 360 }}>
+                <span style={{ whiteSpace: 'nowrap' }}>背景音轨增益</span>
+                <input
+                  type="range"
+                  min={-24}
+                  max={6}
+                  step={1}
+                  value={backgroundGainDb}
+                  style={{ flex: 1 }}
+                  onChange={(e) => setBackgroundGainDb(Number(e.target.value))}
+                />
+                <span className="mono" style={{ width: 44, textAlign: 'right' }}>{backgroundGainDb} dB</span>
+              </label>
             </div>
 
             {renderResult && (
@@ -1246,4 +1237,26 @@ export const VideoDubbingPage: React.FC = () => {
       </div>
     </div>
   );
+};
+
+export const VideoDubbingPage: React.FC = () => {
+  const { projectId } = useParams<{ projectId?: string }>();
+
+  if (!projectId) {
+    return (
+      <StudioProjectListView
+        title="台本配音与视频翻译"
+        subtitle="点选工程进入多角色配音、视频翻译与成片导出"
+        basePath="/video"
+        defaultCreateMode="text_dubbing"
+        createPlaceholder="视频配音工程"
+        createButtonLabel="新建配音工程"
+        emptyTitle="还没有台本与视频配音工程"
+        emptyDescription="新建工程即可上传 MP4/MKV 分离对白与背景轨，导入 SRT 或台本，分配多角色音色并合成翻译视频。"
+        preferredModes={['text_dubbing']}
+      />
+    );
+  }
+
+  return <VideoDubbingWorkspace key={projectId} projectId={projectId} />;
 };

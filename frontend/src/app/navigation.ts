@@ -31,18 +31,18 @@ export const NAV_GROUPS: NavGroup[] = [
     label: '创作',
     items: [
       { to: '/projects', label: '歌曲工作台', icon: AudioWaveform, matchPrefix: '/projects' },
-      { to: '/timeline', label: '多轨与修音', icon: ListMusic },
+      { to: '/timeline', label: '多轨与修音', icon: ListMusic, matchPrefix: '/timeline' },
       { to: '/batch', label: '批量处理', icon: Layers },
       { to: '/realtime', label: '实时变声', icon: Mic },
       { to: '/dubbing', label: '文本配音', icon: MessageSquareText },
-      { to: '/video', label: '台本与视频', icon: Film },
+      { to: '/video', label: '台本与视频', icon: Film, matchPrefix: '/video' },
     ],
   },
   {
     label: '工具与训练',
     items: [
-      { to: '/analysis', label: '分析与修复', icon: Activity },
-      { to: '/training', label: 'RVC 训练', icon: Cpu },
+      { to: '/analysis', label: '分析与修复', icon: Activity, matchPrefix: '/analysis' },
+      { to: '/training', label: 'RVC 训练', icon: Cpu, matchPrefix: '/training' },
     ],
   },
   {

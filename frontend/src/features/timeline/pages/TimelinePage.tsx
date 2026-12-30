@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
+  ArrowLeft,
   Download,
   Pause,
   Play,
@@ -12,6 +13,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { studioApi } from '@/api/client';
+import { StudioProjectListView } from '@/components/studio/StudioProjectListView';
 import { PollingAbortedError, useJobPoller } from '@/hooks/useJobPoller';
 import { useSingleAudioPlayer } from '@/hooks/useSingleAudioPlayer';
 import { useStudioProjectSelector } from '@/hooks/useStudioProjectSelector';
@@ -73,9 +75,9 @@ function buildSuggestedConversion(
   };
 }
 
-export const TimelinePage: React.FC = () => {
-  const [searchParams] = useSearchParams();
-  const selector = useStudioProjectSelector('song_conversion');
+const TimelineWorkspace: React.FC<{ projectId: string }> = ({ projectId }) => {
+  const navigate = useNavigate();
+  const selector = useStudioProjectSelector('song_conversion', projectId);
   const { activeJobId, pollJob, abortPolling, cancelActiveJob } = useJobPoller();
   const player = useSingleAudioPlayer();
 
@@ -95,18 +97,11 @@ export const TimelinePage: React.FC = () => {
   const [analysisHandoff, setAnalysisHandoff] = useState<AnalysisSuggestionsHandoff | null>(null);
 
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
-  const activeProjectRef = useRef(selector.selectedProjectId);
-  activeProjectRef.current = selector.selectedProjectId;
+  const activeProjectRef = useRef(projectId);
+  activeProjectRef.current = projectId;
   const editingLocked = saving || undoing || Boolean(busyLabel);
   const editingLockedRef = useRef(editingLocked);
   editingLockedRef.current = editingLocked;
-
-  const queryProjectId = searchParams.get('projectId');
-  useEffect(() => {
-    if (queryProjectId && selector.projects.some((p) => p.id === queryProjectId)) {
-      selector.setSelectedProjectId(queryProjectId);
-    }
-  }, [queryProjectId, selector.projects, selector.setSelectedProjectId]);
 
   useEffect(() => {
     let active = true;
@@ -262,6 +257,41 @@ export const TimelinePage: React.FC = () => {
     },
     [audioArtifacts, referenceArtifacts, rvcModels],
   );
+
+  const autoPopulateTracksFromProject = () => {
+    if (editingLocked) return;
+    const candidates = audioArtifacts.filter(
+      (a) =>
+        a.kind === 'vocals' ||
+        a.kind === 'converted_vocal' ||
+        a.kind === 'instrumental' ||
+        a.kind === 'stem' ||
+        a.kind === 'source' ||
+        a.kind === 'reference',
+    );
+    const chosen = candidates.length > 0 ? candidates.slice(0, 6) : audioArtifacts.slice(0, 6);
+    if (chosen.length === 0) {
+      setErrorMsg('当前工程暂无音频素材，请先上传音频');
+      return;
+    }
+    const newTracks: TimelineTrack[] = chosen.map((art, idx) => {
+      const clip = buildClipForArtifact(art.id);
+      return {
+        id: makeId('trk'),
+        name: art.filename.replace(/\.[^.]+$/, '') || `音轨 ${idx + 1}`,
+        mute: false,
+        solo: false,
+        pan: 0,
+        gain_db: 0,
+        clips: [clip],
+      };
+    });
+    mutateTracks((prev) => [...prev, ...newTracks]);
+    if (newTracks[0]?.clips[0]) {
+      setSelectedRef({ trackId: newTracks[0].id, clipId: newTracks[0].clips[0].id });
+    }
+    setStatusMsg(`已从当前工程导入 ${newTracks.length} 条音频自动建轨，点击「保存时间线」即可渲染。`);
+  };
 
   const addClipToTrack = (trackId: string) => {
     if (editingLocked) return;
@@ -514,18 +544,39 @@ export const TimelinePage: React.FC = () => {
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
       <div className="sub-toolbar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-          <span style={{ fontSize: 13, fontWeight: 600 }}>多轨合唱与音高编辑</span>
-          <span className="slash-sep">/</span>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            style={{ height: 26, padding: '0 8px', fontSize: 12, color: 'var(--text-primary)' }}
+            disabled={editingLocked}
+            onClick={() => navigate('/timeline')}
+          >
+            <ArrowLeft size={13} /> 工程列表
+          </button>
+          <span style={{ width: 1, height: 14, background: 'var(--border-medium)', flexShrink: 0 }} />
+          <span
+            style={{
+              fontSize: 13,
+              fontWeight: 600,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+              maxWidth: '34vw',
+            }}
+            title={selector.selectedProject?.name ?? projectId}
+          >
+            {selector.selectedProject?.name ?? '加载工程中…'}
+          </span>
           <span className="chip mono">
             rev {timeline.revision}
             {dirty ? ' · 未保存' : ''}
           </span>
-          <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+          <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
             {timeline.tracks.length} 轨道
           </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
           <button
             type="button"
             className="btn"
@@ -566,24 +617,7 @@ export const TimelinePage: React.FC = () => {
       </div>
 
       <div className="filter-bar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-secondary)' }}>
-            工程
-            <select
-              className="field-select"
-              style={{ width: 220, height: 28, fontSize: 12 }}
-              value={selector.selectedProjectId}
-              disabled={editingLocked}
-              onChange={(e) => selector.setSelectedProjectId(e.target.value)}
-            >
-              {selector.projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </label>
-
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <button
             type="button"
             className="btn btn-primary"
@@ -593,6 +627,18 @@ export const TimelinePage: React.FC = () => {
           >
             <Plus size={12} /> 新建轨道
           </button>
+
+          {audioArtifacts.length > 0 && (
+            <button
+              type="button"
+              className="btn"
+              style={{ height: 28, fontSize: 12 }}
+              disabled={editingLocked}
+              onClick={autoPopulateTracksFromProject}
+            >
+              <Sparkles size={12} /> 导入工程音频建轨 ({audioArtifacts.length})
+            </button>
+          )}
 
           <button
             type="button"
@@ -659,7 +705,7 @@ export const TimelinePage: React.FC = () => {
       )}
 
       <div className="scroll-page">
-        <div style={{ maxWidth: 1280, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ maxWidth: 1440, width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
           {errorMsg && (
             <div
               className="studio-panel"
@@ -715,8 +761,51 @@ export const TimelinePage: React.FC = () => {
           {/* Tracks & Visual Clip Arrangement */}
           <div className="studio-panel" style={{ overflow: 'hidden', opacity: editingLocked ? 0.82 : 1 }}>
             {timeline.tracks.length === 0 ? (
-              <div style={{ padding: 32, textAlign: 'center', color: 'var(--text-secondary)', fontSize: 12.5 }}>
-                当前工程尚无多轨轨道。点击「新建轨道」添加主唱、双人对唱或和声轨，并在每条轨道上添加可重叠片段。
+              <div
+                style={{
+                  padding: '44px 28px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  textAlign: 'center',
+                  gap: 14,
+                }}
+              >
+                <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-primary)' }}>
+                  开始编排多轨合唱与 AI 音高校正
+                </div>
+                <div style={{ maxWidth: 580, fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.65 }}>
+                  支持为主唱、双人对唱、和声与伴奏分别建轨，在同一轨道重叠放置多个片段并设置交叉淡化，
+                  还可为单个片段指定不同 RVC / Seed-VC 音色以及交互式音高曲线修音。
+                </div>
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center', marginTop: 4 }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={editingLocked}
+                    onClick={addTrack}
+                  >
+                    <Plus size={13} /> 新建空白轨道
+                  </button>
+                  {audioArtifacts.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-accent"
+                      disabled={editingLocked}
+                      onClick={autoPopulateTracksFromProject}
+                    >
+                      <Sparkles size={13} /> 一键导入当前工程音频 ({audioArtifacts.length} 轨)
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={editingLocked}
+                    onClick={() => uploadInputRef.current?.click()}
+                  >
+                    <Upload size={13} /> 上传本地音频素材
+                  </button>
+                </div>
               </div>
             ) : (
               timeline.tracks.map((track, tIdx) => {
@@ -1031,4 +1120,32 @@ export const TimelinePage: React.FC = () => {
       </div>
     </div>
   );
+};
+
+export const TimelinePage: React.FC = () => {
+  const { projectId } = useParams<{ projectId?: string }>();
+  const [searchParams] = useSearchParams();
+  const queryProjectId = searchParams.get('projectId');
+
+  if (!projectId && queryProjectId) {
+    return <Navigate to={`/timeline/${encodeURIComponent(queryProjectId)}`} replace />;
+  }
+
+  if (!projectId) {
+    return (
+      <StudioProjectListView
+        title="多轨合唱与修音"
+        subtitle="点选工程进入多轨时间线与 AI 音高编辑"
+        basePath="/timeline"
+        defaultCreateMode="song_conversion"
+        createPlaceholder="多轨合唱工程"
+        createButtonLabel="新建多轨工程"
+        emptyTitle="还没有多轨修音工程"
+        emptyDescription="新建工程或打开已有歌曲工程，即可进行多轨编排、双人对唱分角色变声与 AI 音高曲线编辑。"
+        preferredModes={['song_conversion']}
+      />
+    );
+  }
+
+  return <TimelineWorkspace key={projectId} projectId={projectId} />;
 };

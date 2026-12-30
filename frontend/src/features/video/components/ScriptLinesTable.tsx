@@ -55,7 +55,7 @@ export const ScriptLinesTable: React.FC<ScriptLinesTableProps> = ({
     <div className="studio-panel" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
         <div style={{ fontWeight: 600, fontSize: 14 }}>台本与逐句版本 ({lines.length} 句)</div>
-        <button type="button" className="btn btn-ghost" disabled={disabled} onClick={addLine}>
+        <button type="button" className="btn" disabled={disabled} onClick={addLine}>
           <Plus size={13} /> 新增台词行
         </button>
       </div>
