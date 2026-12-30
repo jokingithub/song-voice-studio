@@ -235,6 +235,7 @@ export function useRealtimeSession() {
   const [inferMs, setInferMs] = useState(96);
   const [effectsMs, setEffectsMs] = useState(0);
   const [vstMs, setVstMs] = useState(0);
+  const [vstLatencySamples, setVstLatencySamples] = useState(0);
   const [vstError, setVstError] = useState<string | null>(null);
   const [droppedBlocks, setDroppedBlocks] = useState(0);
   const [vu, setVu] = useState<[number, number]>([0.1, 0.1]);
@@ -894,6 +895,7 @@ export function useRealtimeSession() {
     setDroppedBlocks(0);
     setEffectsMs(0);
     setVstMs(0);
+    setVstLatencySamples(0);
     stopMicProbe();
     setStarting(true);
     setStartingElapsedSec(0);
@@ -1015,6 +1017,7 @@ export function useRealtimeSession() {
               setInferMs(inference);
               setEffectsMs(metrics.effects_ms ?? 0);
               setVstMs(metrics.vst_ms ?? 0);
+              setVstLatencySamples(metrics.vst_latency_samples ?? 0);
               setVstError(metrics.vst_error ?? null);
               if (engine === 'rvc' && typeof metrics.pitch_shift === 'number') {
                 setAppliedRvcPitchShift(Math.round(metrics.pitch_shift));
@@ -1449,6 +1452,7 @@ export function useRealtimeSession() {
     inferMs,
     effectsMs,
     vstMs,
+    vstLatencySamples,
     vstError,
     droppedBlocks,
     vu,

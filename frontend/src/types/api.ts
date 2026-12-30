@@ -545,6 +545,7 @@ export interface RealtimeMetricsEvent {
   pitch_shift?: number;
   effects_ms?: number;
   vst_ms?: number;
+  vst_latency_samples?: number;
   vst_error?: string | null;
 }
 

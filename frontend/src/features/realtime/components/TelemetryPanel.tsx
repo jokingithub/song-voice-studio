@@ -11,6 +11,7 @@ export interface TelemetryPanelProps {
   inferMs: number;
   effectsMs: number;
   vstMs: number;
+  vstLatencySamples?: number;
   droppedBlocks: number;
   bypassed: boolean;
   recording: boolean;
@@ -29,6 +30,7 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({
   inferMs,
   effectsMs,
   vstMs,
+  vstLatencySamples = 0,
   droppedBlocks,
   bypassed,
   recording,
@@ -100,8 +102,12 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({
           <div className="kv-v mono">{enabled ? `${effectsMs.toFixed(1)} ms` : '--'}</div>
         </div>
         <div className="kv-box">
-          <div className="kv-k">VST3 耗时</div>
-          <div className="kv-v mono">{enabled ? `${vstMs.toFixed(1)} ms` : '--'}</div>
+          <div className="kv-k">VST3 耗时 / 延迟</div>
+          <div className="kv-v mono">
+            {enabled
+              ? `${vstMs.toFixed(1)} ms${vstLatencySamples > 0 ? ` · ${vstLatencySamples} smp` : ''}`
+              : '--'}
+          </div>
         </div>
         <div className="kv-box">
           <div className="kv-k">丢块计数</div>

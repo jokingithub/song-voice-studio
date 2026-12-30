@@ -230,6 +230,7 @@ export const RealtimePage: React.FC = () => {
                 inferMs={rt.inferMs}
                 effectsMs={rt.effectsMs}
                 vstMs={rt.vstMs}
+                vstLatencySamples={rt.vstLatencySamples}
                 droppedBlocks={rt.droppedBlocks}
                 bypassed={rt.bypassed}
                 recording={rt.recording}
