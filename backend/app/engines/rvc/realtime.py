@@ -115,7 +115,6 @@ class RealtimeRvcProcess:
             request.context_ms,
             request.right_context_ms,
             request.f0_method,
-            request.pitch_shift,
             request.index_rate,
             request.protect,
             os.getenv("SONG_VOICE_RVC_DEVICE", "auto"),
@@ -130,7 +129,7 @@ class RealtimeRvcProcess:
         if cached:
             self.process, self.ready = cached
             try:
-                await self._reset_cached_worker()
+                await self.set_pitch_shift(self.request.pitch_shift, reset=True)
             except Exception:
                 process = self.process
                 self.process = None
@@ -203,19 +202,35 @@ class RealtimeRvcProcess:
             await self.process_frame(b"\x00" * (warmup_frames * 4))
         return message
 
-    async def _reset_cached_worker(self) -> None:
-        if not self.process or not self.process.stdin or not self.process.stdout:
-            raise RealtimeWorkerError("Cached RVC real-time worker is not running")
-        await write_message(self.process.stdin, b"N")
+    async def set_pitch_shift(self, pitch_shift: int, *, reset: bool = False) -> dict[str, Any]:
+        if not self.process or not self.process.stdin or not self.process.stdout or not self.ready:
+            raise RealtimeWorkerError("RVC 实时推理进程未运行")
+        if not self.ready.get("pitch_supported"):
+            if not reset:
+                raise ValueError("当前 RVC 音色未启用 F0，无法调整音高")
+            pitch_shift = 0
+
+        # Reuse the loaded model across different keys. An interrupted exchange
+        # leaves an unread reply, so only put the worker back in cache on success.
+        ready = self.ready
+        self.ready = None
+        expected = "reset" if reset else "pitch"
         try:
-            kind, payload = await asyncio.wait_for(read_message(self.process.stdout), timeout=5)
+            async with asyncio.timeout(5):
+                await write_message(self.process.stdin, b"N" if reset else b"P", str(pitch_shift).encode("ascii"))
+                kind, payload = await read_message(self.process.stdout)
         except asyncio.TimeoutError as exc:
-            raise RealtimeWorkerError("Cached RVC real-time worker did not reset in time") from exc
+            raise RealtimeWorkerError("RVC 实时音高设置超时") from exc
+        except OSError as exc:
+            raise RealtimeWorkerError("RVC 实时推理进程通信失败") from exc
         message = decode_json(kind, payload)
         if kind == b"E":
-            raise RealtimeWorkerError(message.get("message", "Cached RVC real-time worker failed to reset"))
-        if kind != b"J" or message.get("type") != "reset":
-            raise RealtimeWorkerError("Cached RVC real-time worker returned an invalid reset message")
+            raise RealtimeWorkerError(message.get("message", "RVC 实时音高设置失败"))
+        if message.get("type") != expected or message.get("pitch_shift") != pitch_shift:
+            raise RealtimeWorkerError("RVC 实时音高确认值错误")
+        ready["pitch_shift"] = pitch_shift
+        self.ready = ready
+        return message
 
     async def process_frame(self, payload: bytes) -> tuple[bytes, dict[str, Any]]:
         try:

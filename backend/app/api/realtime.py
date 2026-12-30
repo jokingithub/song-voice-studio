@@ -144,6 +144,6 @@ async def _stream(websocket: WebSocket, process: RealtimeProcess, tools: Realtim
         if command_type == "ping":
             await websocket.send_json({"type": "pong"})
             continue
-        response = await tools.command(command)
+        response = await tools.command(command, process)
         if response:
             await websocket.send_json(response)

@@ -396,6 +396,10 @@ WebSocket /api/v1/realtime/rvc
 
 服务端返回 ready JSON 后即可发送音频块。每个输入块会对应一个二进制输出块，之后会跟随一条 metrics JSON。RVC 实时推理使用独立的 SONG_VOICE_RVC_PYTHON 环境，并复用 RVC 基础资源目录中的 Hubert 与 RMVPE 文件。
 
+RVC 的 `ready` 包含 `pitch_supported` 和 `pitch_shift`。带 F0 的音色使用麦克风的基频，默认偏移为 0 半音。运行中可发送 `{"type":"pitch","pitch_shift":7}`，将偏移设为相对原声的 +7 半音。取值为 −24 到 +24 的整数。收到 `{"type":"pitch","pitch_shift":7}` 表示已生效，之后的变声帧在 `metrics.pitch_shift` 中报告当前值。原声旁路期间仍可调整，恢复变声后生效。每次连接以本次启动参数为准。
+
+未启用 F0 的音色返回 `pitch_supported: false` 和 `pitch_shift: 0`。对这类音色或 Seed-VC 发送调音命令，或传入无效偏移量，会收到可恢复的 `INVALID_COMMAND` 错误。旧版后端缺少 `pitch_supported` 字段时，偏移量仅在启动时生效。
+
 ## 取消任务
 
 ~~~http

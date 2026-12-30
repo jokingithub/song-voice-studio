@@ -519,6 +519,13 @@ export interface RealtimeReadyEvent {
   diffusion_steps?: number;
   adaptive_diffusion?: boolean;
   context_ms?: number;
+  pitch_supported?: boolean;
+  pitch_shift?: number;
+}
+
+export interface RealtimePitchEvent {
+  type: 'pitch';
+  pitch_shift: number;
 }
 
 export interface RealtimeMetricsEvent {
@@ -535,6 +542,7 @@ export interface RealtimeMetricsEvent {
   hubert_ms?: number;
   f0_ms?: number;
   synth_ms?: number;
+  pitch_shift?: number;
   effects_ms?: number;
   vst_ms?: number;
   vst_error?: string | null;

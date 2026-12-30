@@ -9,6 +9,8 @@ export interface RotaryKnobProps {
   unit?: string;
   accent?: 'amber' | 'cyan' | 'violet';
   defaultValue?: number;
+  disabled?: boolean;
+  title?: string;
   formatValue?: (val: number) => string;
   onChange: (value: number) => void;
 }
@@ -32,6 +34,8 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
   unit = '',
   accent = 'amber',
   defaultValue,
+  disabled = false,
+  title,
   formatValue,
   onChange,
 }) => {
@@ -57,13 +61,14 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (disabled) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     dragStartY.current = e.clientY;
     dragStartVal.current = value;
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (dragStartY.current === null) return;
+    if (disabled || dragStartY.current === null) return;
     const dy = dragStartY.current - e.clientY;
     const range = max - min;
     const next = quantize(dragStartVal.current + (dy / 140) * range);
@@ -78,6 +83,7 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (disabled) return;
     e.preventDefault();
     const dir = e.deltaY < 0 ? 1 : -1;
     onChange(quantize(value + dir * step));
@@ -93,6 +99,7 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
         alignItems: 'center',
         gap: 6,
         userSelect: 'none',
+        opacity: disabled ? 0.48 : 1,
       }}
     >
       <div
@@ -101,18 +108,19 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
         aria-valuemin={min}
         aria-valuemax={max}
         aria-valuenow={clamped}
-        tabIndex={0}
+        aria-disabled={disabled}
+        tabIndex={disabled ? -1 : 0}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onWheel={handleWheel}
-        onDoubleClick={() => defaultValue !== undefined && onChange(defaultValue)}
-        title="上下拖动微调，双击复位"
+        onDoubleClick={() => !disabled && defaultValue !== undefined && onChange(defaultValue)}
+        title={title ?? (disabled ? '当前不可调整' : '上下拖动微调，双击复位')}
         style={{
           position: 'relative',
           width: 68,
           height: 68,
-          cursor: 'ns-resize',
+          cursor: disabled ? 'not-allowed' : 'ns-resize',
           display: 'grid',
           placeItems: 'center',
         }}

@@ -35,6 +35,14 @@ class RealtimeStartRequest(BaseModel):
         return self
 
 
+RvcPitchShift = Annotated[int, Field(ge=-24, le=24)]
+
+
+class RvcPitchChange(BaseModel):
+    type: Literal["pitch"]
+    pitch_shift: RvcPitchShift = Field(strict=True)
+
+
 class RvcRealtimeStartRequest(BaseModel):
     """Parameters negotiated before an RVC streaming session starts."""
 
@@ -48,7 +56,7 @@ class RvcRealtimeStartRequest(BaseModel):
     context_ms: int = Field(default=800, ge=400, le=2400)
     right_context_ms: int = Field(default=40, ge=0, le=240)
     f0_method: Literal["rmvpe", "crepe", "harvest", "pm"] = "rmvpe"
-    pitch_shift: int = Field(default=0, ge=-24, le=24)
+    pitch_shift: RvcPitchShift = 0
     index_rate: float = Field(default=0.75, ge=0.0, le=1.0)
     protect: float = Field(default=0.33, ge=0.0, le=1.0)
 

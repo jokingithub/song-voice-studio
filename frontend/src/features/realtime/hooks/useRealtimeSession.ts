@@ -255,6 +255,10 @@ export function useRealtimeSession() {
   const [rvcModels, setRvcModels] = useState<ModelItem[]>([]);
   const [selectedRealtimeModelId, setSelectedRealtimeModelId] = useState('');
 
+  // Live RVC pitch-shift runtime state
+  const [rvcPitchSupported, setRvcPitchSupported] = useState<boolean | undefined>(undefined);
+  const [appliedRvcPitchShift, setAppliedRvcPitchShift] = useState<number | null>(null);
+
   // Live FX, Presets & VST3
   const [effects, setEffects] = useState<RealtimeEffectsConfig>(loadSavedEffects);
   const [customPresets, setCustomPresets] = useState<RealtimeScenePreset[]>(loadCustomPresets);
@@ -301,6 +305,10 @@ export function useRealtimeSession() {
   const pendingRestartRef = useRef(false);
   const restartTimerRef = useRef<number | null>(null);
   const lastSentEffectsJsonRef = useRef<string | null>(null);
+  const rvcPitchSupportedRef = useRef<boolean | undefined>(undefined);
+  const desiredRvcPitchRef = useRef<number>(INITIAL_PARAMS.rvcPitchShift);
+  const lastSentRvcPitchRef = useRef<number | null>(null);
+  const pitchSendTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
 
   // Track which engine's capability defaults have been applied so stopping never overwrites user edits/tuning
@@ -340,6 +348,7 @@ export function useRealtimeSession() {
   referenceArtifactIdRef.current = referenceArtifactId;
   hotkeysConnectedRef.current = hotkeysConnected;
   micDisconnectedRef.current = micDisconnected;
+  rvcPitchSupportedRef.current = rvcPitchSupported;
 
   const activeCapabilities = params.engine === 'rvc' ? rvcCapabilities : capabilities;
   const activeModels = params.engine === 'rvc' ? rvcModels : realtimeModels;
@@ -347,12 +356,63 @@ export function useRealtimeSession() {
 
   const allPresets = [...BUILTIN_PRESETS, ...customPresets];
 
-  const updateParams = useCallback((patch: Partial<RealtimeParamsState>) => {
-    if (patch.blockTime !== undefined || patch.crossfade !== undefined || patch.rvcContextMs !== undefined) {
-      userTouchedTimingRef.current = true;
+  const clearPitchRuntimeState = useCallback(() => {
+    if (pitchSendTimerRef.current !== null) {
+      window.clearTimeout(pitchSendTimerRef.current);
+      pitchSendTimerRef.current = null;
     }
-    setParams((prev) => ({ ...prev, ...patch }));
+    rvcPitchSupportedRef.current = undefined;
+    lastSentRvcPitchRef.current = null;
+    setRvcPitchSupported(undefined);
+    setAppliedRvcPitchShift(null);
   }, []);
+
+  const scheduleLiveRvcPitchCommand = useCallback((nextPitch: number) => {
+    desiredRvcPitchRef.current = nextPitch;
+    if (
+      !enabledRef.current ||
+      paramsRef.current.engine !== 'rvc' ||
+      rvcPitchSupportedRef.current !== true ||
+      !sessionRef.current
+    ) {
+      return;
+    }
+    if (pitchSendTimerRef.current !== null) {
+      window.clearTimeout(pitchSendTimerRef.current);
+    }
+    pitchSendTimerRef.current = window.setTimeout(() => {
+      pitchSendTimerRef.current = null;
+      const activeSession = sessionRef.current;
+      if (
+        !activeSession ||
+        !enabledRef.current ||
+        paramsRef.current.engine !== 'rvc' ||
+        rvcPitchSupportedRef.current !== true
+      ) {
+        return;
+      }
+      const target = desiredRvcPitchRef.current;
+      if (target === lastSentRvcPitchRef.current) return;
+      if (activeSession.sendCommand({ type: 'pitch', pitch_shift: target })) {
+        lastSentRvcPitchRef.current = target;
+      }
+    }, 35);
+  }, []);
+
+  const updateParams = useCallback(
+    (patch: Partial<RealtimeParamsState>) => {
+      if (patch.blockTime !== undefined || patch.crossfade !== undefined || patch.rvcContextMs !== undefined) {
+        userTouchedTimingRef.current = true;
+      }
+      if (patch.rvcPitchShift !== undefined) {
+        const clampedPitch = Math.max(-24, Math.min(24, Math.round(patch.rvcPitchShift)));
+        patch = { ...patch, rvcPitchShift: clampedPitch };
+        scheduleLiveRvcPitchCommand(clampedPitch);
+      }
+      setParams((prev) => ({ ...prev, ...patch }));
+    },
+    [scheduleLiveRvcPitchCommand],
+  );
 
   const mergeRecordingEntries = useCallback((incoming: RealtimeRecordingEntry[]) => {
     if (incoming.length === 0) return;
@@ -632,6 +692,7 @@ export function useRealtimeSession() {
       stoppingManuallyRef.current = true;
       cancelStartRef.current = true;
       lastSentEffectsJsonRef.current = null;
+      clearPitchRuntimeState();
 
       if (!keepPendingRestart) {
         pendingRestartRef.current = false;
@@ -674,7 +735,7 @@ export function useRealtimeSession() {
       setLatencyMs(null);
       setVu([0.05, 0.05]);
     },
-    [cleanupAudio, recoverSavedRecordings],
+    [cleanupAudio, clearPitchRuntimeState, recoverSavedRecordings],
   );
 
   const disconnectHotkeys = useCallback(() => {
@@ -825,6 +886,7 @@ export function useRealtimeSession() {
     stoppingManuallyRef.current = false;
     cancelStartRef.current = false;
     lastSentEffectsJsonRef.current = null;
+    clearPitchRuntimeState();
     setMicDisconnected(false);
     setMicDeviceRecovered(false);
     setErrorMessage('');
@@ -911,7 +973,7 @@ export function useRealtimeSession() {
               context_ms: params.rvcContextMs,
               right_context_ms: 40,
               f0_method: params.rvcF0Method,
-              pitch_shift: params.rvcPitchShift,
+              pitch_shift: Math.max(-24, Math.min(24, Math.round(params.rvcPitchShift))),
               index_rate: params.rvcIndexRate,
               protect: 0.33,
             } satisfies RvcRealtimeStartRequest)
@@ -954,6 +1016,9 @@ export function useRealtimeSession() {
               setEffectsMs(metrics.effects_ms ?? 0);
               setVstMs(metrics.vst_ms ?? 0);
               setVstError(metrics.vst_error ?? null);
+              if (engine === 'rvc' && typeof metrics.pitch_shift === 'number') {
+                setAppliedRvcPitchShift(Math.round(metrics.pitch_shift));
+              }
               setLatencyMs(
                 Math.round(
                   params.blockTime +
@@ -964,6 +1029,11 @@ export function useRealtimeSession() {
                     bufferMsRef.current,
                 ),
               );
+            } else if (event.type === 'pitch') {
+              if (engine === 'rvc' && typeof event.pitch_shift === 'number') {
+                const ackPitch = Math.round(event.pitch_shift);
+                setAppliedRvcPitchShift(ackPitch);
+              }
             } else if (event.type === 'effects') {
               setEffectsActive(Boolean(event.active));
             } else if (event.type === 'recording') {
@@ -1003,6 +1073,7 @@ export function useRealtimeSession() {
               setRecording(false);
               setEffectsActive(false);
               lastSentEffectsJsonRef.current = null;
+              clearPitchRuntimeState();
               session.close();
               sessionRef.current = null;
               void cleanupAudio();
@@ -1014,6 +1085,7 @@ export function useRealtimeSession() {
               const wasRec = recordingRef.current;
               sessionRef.current = null;
               lastSentEffectsJsonRef.current = null;
+              clearPitchRuntimeState();
               setEnabled(false);
               setStarting(false);
               setStartingStage('');
@@ -1041,6 +1113,22 @@ export function useRealtimeSession() {
             setStartingStage('');
             return;
           }
+          // Sync RVC runtime pitch capability & initial applied pitch from ready event
+          if (engine === 'rvc') {
+            const supported = typeof ready.pitch_supported === 'boolean' ? ready.pitch_supported : undefined;
+            rvcPitchSupportedRef.current = supported;
+            setRvcPitchSupported(supported);
+            const initialActual =
+              typeof ready.pitch_shift === 'number'
+                ? Math.round(ready.pitch_shift)
+                : Math.max(-24, Math.min(24, Math.round(params.rvcPitchShift)));
+            setAppliedRvcPitchShift(initialActual);
+            lastSentRvcPitchRef.current = initialActual;
+            desiredRvcPitchRef.current = Math.max(-24, Math.min(24, Math.round(params.rvcPitchShift)));
+          } else {
+            clearPitchRuntimeState();
+          }
+
           // Push initial FX chain ONCE and record serialized payload so the effects useEffect won't double-send
           const initialEffects = effectsRef.current;
           const serialized = JSON.stringify(initialEffects);
@@ -1089,6 +1177,7 @@ export function useRealtimeSession() {
     activeCapabilities,
     capabilities?.model_id,
     cleanupAudio,
+    clearPitchRuntimeState,
     handleMicrophoneDisconnected,
     mergeRecordingEntries,
     monitor,
@@ -1385,6 +1474,9 @@ export function useRealtimeSession() {
     setSelectedRealtimeModelId,
     startRealtime,
     stopRealtime: () => stopRealtime(false, false),
+    // Live RVC pitch shift
+    rvcPitchSupported,
+    appliedRvcPitchShift,
     // FX & VST3
     effects,
     effectsActive,

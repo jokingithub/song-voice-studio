@@ -113,7 +113,7 @@ class StreamingRvc:
             )
             self.rvc.set_params(
                 f0method=args.f0_method,
-                f0up_key=args.pitch_shift,
+                f0up_key=args.pitch_shift if self.rvc.vc.if_f0 else 0,
                 index_rate=args.index_rate,
                 filter_radius=3,
                 resample_sr=0,
@@ -199,6 +199,13 @@ class StreamingRvc:
                 None,
             )
         self._last_pipeline_times = times
+        if self.rvc.f0method == "harvest":
+            # rvc-python caches F0 by input path. Live frame numbers repeat on
+            # reconnect, but their waveforms and requested pitch can differ.
+            from rvc_python.modules.vc import pipeline
+
+            pipeline.input_audio_path2wav.pop(input_path, None)
+            pipeline.cache_harvest_f0.cache_clear()
 
         converted = np.asarray(output)
         if np.issubdtype(converted.dtype, np.integer):
@@ -235,6 +242,7 @@ class StreamingRvc:
             "block_ms": round(self.block_time * 1000, 1),
             "sample_rate": self.stream_sample_rate,
             "samples": self.stream_block_frames,
+            "pitch_shift": self.rvc.f0up_key,
             "context_ms": round(self.context_frames * 1000 / self.stream_sample_rate, 1),
             "hubert_ms": round(self._last_pipeline_times[0] * 1000, 1),
             "f0_ms": round(self._last_pipeline_times[1] * 1000, 1),
@@ -280,6 +288,8 @@ def main() -> int:
                 "sample_rate": converter.stream_sample_rate,
                 "block_frames": converter.stream_block_frames,
                 "model_sample_rate": converter.model_sample_rate,
+                "pitch_supported": bool(converter.vc.if_f0),
+                "pitch_shift": converter.rvc.f0up_key,
                 "model": Path(args.model).stem,
                 "device": str(converter.device),
                 "context_ms": args.context_ms,
@@ -297,9 +307,15 @@ def main() -> int:
         if kind == b"S":
             write_json(b"J", {"type": "stopped"})
             return 0
-        if kind == b"N":
-            converter.reset_stream()
-            write_json(b"J", {"type": "reset"})
+        if kind in {b"N", b"P"}:
+            if kind == b"N":
+                converter.reset_stream()
+            pitch_shift = int(payload) if payload else args.pitch_shift
+            converter.rvc.set_params(f0up_key=pitch_shift if converter.vc.if_f0 else 0)
+            write_json(b"J", {
+                "type": "reset" if kind == b"N" else "pitch",
+                "pitch_shift": converter.rvc.f0up_key,
+            })
             continue
         if kind != b"A":
             write_json(b"E", {"type": "error", "message": "Unknown worker message type"})

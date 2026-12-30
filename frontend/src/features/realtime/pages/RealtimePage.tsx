@@ -195,6 +195,10 @@ export const RealtimePage: React.FC = () => {
                 <EngineParamsPanel
                   params={rt.params}
                   disabled={rt.enabled || rt.starting}
+                  enabled={rt.enabled}
+                  starting={rt.starting}
+                  rvcPitchSupported={rt.rvcPitchSupported}
+                  appliedRvcPitchShift={rt.appliedRvcPitchShift}
                   onUpdateParams={rt.updateParams}
                 />
               </div>

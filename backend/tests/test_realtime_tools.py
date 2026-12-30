@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import io
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import numpy as np
 import soundfile as sf
@@ -43,6 +43,39 @@ class RealtimeToolsTests(BackendTestCase):
         response = self.client.get(f"{API}/artifacts/{artifact_id}/download")
         self.assertEqual(response.status_code, 200)
         return sf.read(io.BytesIO(response.content), dtype="float32")[0]
+
+    def test_live_pitch_requires_worker_ack_and_invalid_values_keep_stream_open(self):
+        from app.engines.rvc.realtime import RealtimeRvcProcess
+        from app.schemas import RvcRealtimeStartRequest
+
+        engine = self.resources.models.rvc
+        model = engine.model_root / "synthetic.pth"
+        with patch.object(engine, "resolve_model", return_value=("synthetic", model, None)):
+            process = RealtimeRvcProcess(engine, RvcRealtimeStartRequest(voice_model_id="synthetic"))
+        process.ready = {"block_frames": 1600, "sample_rate": 16000, "pitch_supported": True, "pitch_shift": 0}
+        process.process = Mock()
+        process.start = AsyncMock(return_value=process.ready)
+        process.close = AsyncMock()
+        self.enterContext(patch("app.api.realtime.prepare_rvc", new=AsyncMock(return_value=process)))
+        write = self.enterContext(patch("app.engines.rvc.realtime.write_message"))
+        read = self.enterContext(patch("app.engines.rvc.realtime.read_message"))
+        session = self.open_stream()
+        for value in (-25, 25, True, 1.5, None):
+            session.send_json({"type": "pitch", "pitch_shift": value})
+            self.assertEqual(session.receive_json()["code"], "INVALID_COMMAND")
+        write.assert_not_awaited()
+
+        read.return_value = (b"J", b'{"type":"pitch","pitch_shift":7}')
+        command = {"type": "pitch", "pitch_shift": 7}
+        session.send_json(command)
+        self.assertEqual(session.receive_json(), command)
+        write.assert_awaited_once_with(process.process.stdin, b"P", b"7")
+        self.assertEqual(process.ready["pitch_shift"], 7)
+
+        # A mismatched response must invalidate the worker instead of reporting success.
+        session.send_json({"type": "pitch", "pitch_shift": 0})
+        self.assertEqual(session.receive_json()["code"], "REALTIME_WORKER_FAILED")
+        self.assertIsNone(process.ready)
 
     def test_negative_compensation_and_stop_publish_a_synchronized_pair(self):
         session = self.open_stream()

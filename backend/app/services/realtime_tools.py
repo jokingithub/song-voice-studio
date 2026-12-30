@@ -10,9 +10,10 @@ import numpy as np
 from ..audio.effects import EffectsChain
 from ..core.database import Database
 from ..core.storage import Storage
+from ..engines.rvc.realtime import RealtimeRvcProcess
 from ..engines.stream import RealtimeWorkerError
 from ..engines.vst import VstHost
-from ..schemas.realtime import RealtimeEffects, StartRecording, TuneRequest
+from ..schemas.realtime import RealtimeEffects, RvcPitchChange, StartRecording, TuneRequest
 from .realtime_service import RealtimeProcess
 from .recording import SessionRecording
 
@@ -46,8 +47,15 @@ class RealtimeTools:
         self.bypass = False
         self.recording: SessionRecording | None = None
 
-    async def command(self, request: dict) -> dict | None:
+    async def command(self, request: dict, process: RealtimeProcess | None = None) -> dict | None:
         action = request.get("type")
+        if action == "pitch" and isinstance(process, RealtimeRvcProcess):
+            try:
+                change = RvcPitchChange.model_validate(request)
+                return await process.set_pitch_shift(change.pitch_shift)
+            except ValueError as exc:
+                return {"type": "error", "code": "INVALID_COMMAND", "message": str(exc)}
+
         error_code = "INVALID_COMMAND"
         try:
             if action == "effects":
